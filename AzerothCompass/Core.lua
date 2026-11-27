@@ -26,6 +26,7 @@ for _,c in ipairs(landmarkKinds) do
 end
 defaults.edgeDetails=true; defaults.arrivalPulse=true; defaults.focusMode=false; defaults.distanceFade=false
 defaults.cardinals=true; defaults.clickThrough=false
+defaults.distanceScale=false; defaults.distanceScaleMin=.80; defaults.distanceScaleMax=1.15; defaults.markerDensity="all"
 local resourceKinds={herbs=true,ores=true}
 defaults.herbs=false; defaults.ores=false; defaults.resourceConfirmed=false; defaults.resourceRange=150
 categories[#categories+1]={'herbs','Herbalism nodes (QuestieDB)'}; categories[#categories+1]={'ores','Mining nodes (QuestieDB)'}
@@ -50,6 +51,8 @@ end
 local mapID, mapW, mapH, px, py
 local static, dynamic, candidates = {}, {}, {}
 local arrivalPins, arrivalSeen = {}, {}
+local distanceLabelPositions = {}
+local nearestByKind = {} -- Reused by the closest-marker display modes.
 local ticks, markers = {}, {}
 local markerScales, nextScales = {}, {}
 local blobQuest, blobInside, blobSource, blobPulse, blobLevel = nil, false, "not sampled", 0, 0
@@ -72,6 +75,16 @@ local function xy(v)
     if num(x) and num(y) and x>=0 and x<=1 and y>=0 and y<=1 then return x,y end
 end
 local function clamp(v,a,b) return math.max(a,math.min(b,v)) end
+-- Distance fade and size share the effective range for each tracking category.
+local function distanceFraction(p)
+    local range=resourceKinds[p.kind] and math.min(DB.range,DB.resourceRange) or (serviceByKind[p.kind] and math.min(DB.range,DB.serviceRange) or DB.range)
+    return clamp(p.distance/math.max(1,range),0,1)
+end
+local densityNames={all='All',perType='Closest per type',closest='Closest only'}
+local densityButtons={}
+local function refreshDensityButtons()
+    for _,b in ipairs(densityButtons) do b:SetText('Density: '..(densityNames[DB.markerDensity] or densityNames.all)) end
+end
 local function color(key)
     local c=DB[key] or colorDefaults[key]; return c[1],c[2],c[3]
 end
@@ -92,10 +105,25 @@ end
 local function list(v) return clean(v) and type(v)=='table' and v or {} end
 local function printAC(s) print('|cffd9bd80Azerim - Compass:|r '..s) end
 local appearanceButtons = {}
-local appearanceNames = {classic='Classic', minimal='Minimal', minimal2='Minimal2'}
+local appearanceNames = {classic='Classic', minimal='Minimal', minimal2='Minimal2',edge='Gilded Edge',nordic='Frostforged',imperial='Imperial Relic',frontier='Frontier',vaultline='Vaultline',ranger='Mojave Ranger',wasteland='Wasteland',horizon='Skytrail'}
+local appearanceOrder={'classic','minimal','minimal2','edge','nordic','imperial','frontier','vaultline','ranger','wasteland','horizon'}
+-- Original rail and emissive masks share exactly the same geometry. Positions
+-- are in UI units relative to the center, so all width/scale options still work.
+local themes={
+ edge={height=40,inset=20,icon=17,edgeIcon=15,markerY=-15,tickY=3,tick=false,cardY=9,above=true,family='etched',rgb={.91,.85,.72},font='Fonts\\FRIZQT__.TTF'},
+ nordic={height=42,inset=30,icon=19,edgeIcon=16,markerY=16,tick=false,cardY=0,family='norse',rgb={.83,.90,.94}},
+ imperial={height=54,inset=22,icon=21,edgeIcon=18,markerY=12,tick=true,tickY=-22,tickUp=true,cardY=-9,family='brass',rgb={.98,.87,.65},pointer=true},
+ frontier={height=44,inset=20,icon=18,edgeIcon=16,markerY=17,tick=true,tickY=-5,cardY=-13,numbers=true,family='frontier',rgb={.94,.87,.74},font='Fonts\\FRIZQT__.TTF'},
+ vaultline={height=40,inset=18,icon=17,edgeIcon=15,markerY=13,tick=true,tickY=-5,tickUp=true,cardY=-6,family='retro',rgb={.43,.96,.56},font='Fonts\\ARIALN.TTF'},
+ ranger={height=40,inset=18,icon=17,edgeIcon=15,markerY=13,tick=true,tickY=-5,tickUp=true,cardY=-6,family='retro',rgb={1,.74,.29},font='Fonts\\ARIALN.TTF'},
+ wasteland={height=44,inset=20,icon=20,edgeIcon=17,markerY=12,tick=false,cardY=-14,distances=true,family='bracket',rgb={.98,.76,.30},font='Fonts\\ARIALN.TTF'},
+ horizon={height=40,inset=24,icon=18,edgeIcon=16,markerY=16,tick=true,tickY=2,cardY=-9,family='tech',rgb={.68,.87,.95},font='Fonts\\ARIALN.TTF'},
+}
+local activeTheme, appearancePicker, pickerOwner
+local styleUsage='classic|minimal|minimal2|edge|nordic|imperial|frontier|vaultline|ranger|wasteland|horizon' 
 local function getStyle()
     local s = type(DB)=='table' and DB.style or nil
-    if s=='classic' or s=='minimal' or s=='minimal2' then return s end
+    if appearanceNames[s] then return s end
     if type(DB)=='table' and DB.minimal then return 'minimal' end
     return 'classic'
 end
@@ -104,7 +132,7 @@ local function styleFlags()
     return s=='minimal', s=='minimal2', s
 end
 local function assignStyle(style)
-    if style~='classic' and style~='minimal' and style~='minimal2' then style='classic' end
+    if not appearanceNames[style] then style='classic' end
     DB.style = style
     DB.minimal = (style=='minimal')
 end
@@ -418,7 +446,7 @@ end
 local function setFontSize(fs,size)
     if not fs then return end
     size=(size or 12)*(DB and DB.textScale or 1)
-    local ok, result=pcall(fs.SetFont,fs,STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF',size,'OUTLINE')
+    local ok, result=pcall(fs.SetFont,fs,(activeTheme and activeTheme.font) or STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF',size,'OUTLINE')
     if not ok or result==false then fs:SetFont('Fonts\\FRIZQT__.TTF',size,'OUTLINE') end
 end
 local function updateHudFonts()
@@ -427,7 +455,7 @@ local function updateHudFonts()
     setFontSize(frame.detail,12)
     setFontSize(frame.zone,10)
     setFontSize(frame.status,12)
-    if ticks then for _,t in ipairs(ticks) do if t.text then setFontSize(t.text,t.baseSize or 12) end end end
+    if ticks then for _,t in ipairs(ticks) do if t.text then setFontSize(t.text,t.baseSize or 12) end; if t.number then setFontSize(t.number,9) end end end
     if markers then for _,m in ipairs(markers) do if m.edgeDistance then setFontSize(m.edgeDistance,10) end end end
 end
 local function line(parent,layer,r,g,b,a)
@@ -441,7 +469,7 @@ local function updateVisibility()
     if DB.enabled and not (DB.hideCombat and call(InCombatLockdown)) then
         if not frame:IsShown() then dirty=true; px,py=nil,nil; heading=nil end
         frame:Show()
-    else frame:Hide(); if menu then menu:Hide() end end
+    else frame:Hide(); if menu then menu:Hide() end; if appearancePicker then appearancePicker:Hide() end end
 end
 -- Addon-local destination only. Do not modify native waypoints or quest tracking.
 local function canPin(p)
@@ -459,9 +487,23 @@ end
 local function applyColors()
     local r,g,b=color('barTint')
     for _,t in ipairs({frame.bg,frame.minLine,frame.minLeft,frame.minRight,frame.m2Glow}) do t:SetVertexColor(r,g,b) end
+    if activeTheme then
+        local tr,tg,tb=r,g,b
+        if r==1 and g==1 and b==1 then tr,tg,tb=activeTheme.rgb[1],activeTheme.rgb[2],activeTheme.rgb[3] end
+        frame.themeRail:SetVertexColor(tr,tg,tb); frame.pointer:SetVertexColor(tr,tg,tb)
+    else frame.pointer:SetVertexColor(1,1,1) end
     frame.m2Line:SetColorTexture(.76*r,.74*g,.70*b,.72); frame.m2Core:SetColorTexture(.98*r,.97*g,.93*b,.95)
     r,g,b=color('directionColor')
-    for _,t in ipairs(ticks) do if t.text then t.text:SetTextColor(r,g,b) end end
+    -- A theme supplies its native palette only while the global color is at default.
+    local def=colorDefaults.directionColor
+    if activeTheme and r==def[1] and g==def[2] and b==def[3] then r,g,b=activeTheme.rgb[1],activeTheme.rgb[2],activeTheme.rgb[3] end
+    for _,t in ipairs(ticks) do
+        if t.text then t.text:SetTextColor(r,g,b) end
+        if t.number then t.number:SetTextColor(r,g,b) end
+        if activeTheme then t.line:SetColorTexture(r,g,b,.85) else t.line:SetColorTexture(.82,.81,.74,.85) end
+    end
+    if activeTheme then frame.heading:SetTextColor(r,g,b); frame.detail:SetTextColor(r,g,b); frame.zone:SetTextColor(r,g,b)
+    else frame.heading:SetTextColor(.91,.90,.85); frame.detail:SetTextColor(.91,.90,.85); frame.zone:SetTextColor(.72,.73,.72) end
 end
 local function applyMouse()
     frame:EnableMouse(not DB.clickThrough)
@@ -475,11 +517,15 @@ local function applyMouse()
     end
 end
 local function apply()
-    local minimal, minimal2 = styleFlags()
-    frame:SetSize(DB.width,minimal2 and 40 or (minimal and 28 or 48)); frame:SetScale(DB.scale)
+    local minimal, minimal2, style = styleFlags()
+    activeTheme=themes[style]
+    local theme=activeTheme
+    frame:SetSize(DB.width,theme and theme.height or (minimal2 and 40 or (minimal and 28 or 48))); frame:SetScale(DB.scale)
     if DB.snapCenter then DB.x=0 end
     frame:ClearAllPoints(); frame:SetPoint('TOP',UIParent,'TOP',DB.x,DB.y)
-    frame.bg:SetAlpha(DB.opacity); frame.bg:SetShown(not minimal and not minimal2)
+    frame.bg:SetAlpha(DB.opacity); frame.bg:SetShown(not theme and not minimal and not minimal2)
+    frame.themeRail:SetShown(not not theme); frame.themeRail:SetAlpha(DB.opacity)
+    if theme then frame.themeRail:SetTexture(path..'Themes\\'..style..'\\rail') end
     frame.minLine:SetShown(minimal); frame.minLine:SetAlpha(DB.opacity)
     frame.minLeft:SetShown(minimal); frame.minRight:SetShown(minimal)
     frame.minLeft:SetAlpha(DB.opacity); frame.minRight:SetAlpha(DB.opacity)
@@ -497,7 +543,7 @@ local function apply()
     frame.m2Line:SetShown(minimal2); frame.m2Line:SetAlpha(DB.opacity*.72)
     frame.m2Core:SetShown(minimal2); frame.m2Core:SetAlpha(DB.opacity)
     frame.m2Glow:SetShown(minimal2); frame.m2Glow:SetAlpha(DB.opacity*.95)
-    frame.centerTick:SetShown(not minimal and not minimal2)
+    frame.centerTick:SetShown(not theme and not minimal and not minimal2)
     frame.pointer:SetShown(not minimal2)
     frame.pointer:ClearAllPoints(); frame.pointer:SetPoint('BOTTOM',frame,'TOP',0,minimal and -5 or -2)
     frame.heading:ClearAllPoints(); frame.detail:ClearAllPoints(); frame.zone:ClearAllPoints()
@@ -510,8 +556,31 @@ local function apply()
         frame.detail:SetPoint('TOP',frame,'BOTTOM',0,-4)
         if DB.names then frame.zone:SetPoint('TOP',frame.detail,'BOTTOM',0,-3) else frame.zone:SetPoint('TOP',frame,'BOTTOM',0,-4) end
     end
-    for _,t in ipairs(ticks) do t.line:Hide() end
+    if theme then
+        local base=path..'Themes\\'..style..'\\'
+        frame.pointer:SetTexture(base..'pointer'); frame.pointer:SetShown(not not theme.pointer)
+        for _,pair in ipairs({{frame.blobGlow,'halo'},{frame.blobLine,'beam'}}) do
+            local t=pair[1]; t:SetTexture(base..pair[2]); t:ClearAllPoints(); t:SetAllPoints(frame)
+        end
+        frame.heading:ClearAllPoints(); frame.detail:ClearAllPoints(); frame.zone:ClearAllPoints()
+        if theme.above then
+            frame.detail:SetPoint('BOTTOM',frame,'TOP',0,1)
+            frame.heading:SetPoint('BOTTOM',frame,'TOP',0,DB.names and (17*DB.textScale+2) or 1)
+            frame.zone:SetPoint('TOP',frame,'BOTTOM',0,-15)
+        else
+            frame.heading:SetPoint('BOTTOM',frame,'TOP',0,theme.distances and (18*DB.textScale+12) or (theme.pointer and 10 or 2))
+            frame.detail:SetPoint('TOP',frame,'BOTTOM',0,-4)
+            if DB.names then frame.zone:SetPoint('TOP',frame.detail,'BOTTOM',0,-3) else frame.zone:SetPoint('TOP',frame,'BOTTOM',0,-4) end
+        end
+    else frame.pointer:SetTexture(path..'pointer') end
+    frame.detail:SetWidth(theme and math.max(260,DB.width) or 450); frame.zone:SetWidth(theme and math.max(240,DB.width) or 400)
+    for _,t in ipairs(ticks) do t.line:Hide(); if t.number then t.number:Hide() end end
     frame.zone:SetShown(DB.zone); frame.detail:SetShown(DB.names)
+    for _,m in ipairs(markers) do
+        m.edgeDistance:ClearAllPoints()
+        if theme and theme.distances then m.edgeDistance:SetPoint('BOTTOM',m,'TOP',0,1)
+        else m.edgeDistance:SetPoint('TOP',m,'BOTTOM',0,-2) end
+    end
     updateHudFonts(); applyColors(); applyMouse()
     frame:SetMovable(true); frame:SetClampedToScreen(true)
     if frame.SetUserPlaced then pcall(frame.SetUserPlaced,frame,false) end
@@ -523,6 +592,7 @@ local function makeFrame()
     frame:SetFrameStrata('MEDIUM'); frame:EnableMouse(true); frame:RegisterForDrag('LeftButton')
     frame:SetSize(DB.width,48); frame:SetPoint('TOP',UIParent,'TOP',DB.x,DB.y)
     frame.bg=frame:CreateTexture(nil,'BACKGROUND'); frame.bg:SetAllPoints(); frame.bg:SetTexture(path..'strip')
+    frame.themeRail=frame:CreateTexture(nil,'BACKGROUND'); frame.themeRail:SetAllPoints(frame); frame.themeRail:Hide()
     frame.minLine=frame:CreateTexture(nil,'BACKGROUND'); frame.minLine:SetTexture(path..'minimalLine'); frame.minLine:SetPoint('LEFT',frame,'LEFT',10,0); frame.minLine:SetPoint('RIGHT',frame,'RIGHT',-10,0); frame.minLine:SetHeight(6); frame.minLine:Hide()
     frame.minLeft=frame:CreateTexture(nil,'ARTWORK'); frame.minLeft:SetTexture(path..'minimalCap'); frame.minLeft:SetSize(34,22); frame.minLeft:SetPoint('LEFT',frame,'LEFT',-5,0); frame.minLeft:Hide()
     frame.minRight=frame:CreateTexture(nil,'ARTWORK'); frame.minRight:SetTexture(path..'minimalCap'); frame.minRight:SetSize(34,22); frame.minRight:SetPoint('RIGHT',frame,'RIGHT',5,0); frame.minRight:Hide()
@@ -546,6 +616,7 @@ local function makeFrame()
         if i%3==0 then
             local names={'N','NE','E','SE','S','SW','W','NW'}
             t.baseSize=i%6==0 and 17 or 12; t.text=font(frame,t.baseSize); t.text:SetText(names[i/3+1]); t.text:SetTextColor(.95,.93,.87)
+        else t.number=font(frame,9); t.number:SetText(tostring(i*15)); t.number:Hide()
         end
         ticks[#ticks+1]=t
     end
@@ -625,7 +696,7 @@ local function render(elapsed)
     if preview then f=0 end
     if not num(f) then
         heading=nil; frame.heading:SetText(''); frame.status:SetText('Direction unavailable here'); frame.detail:SetText('')
-        for _,t in ipairs(ticks) do t.line:Hide(); if t.text then t.text:Hide() end end
+        for _,t in ipairs(ticks) do t.line:Hide(); if t.text then t.text:Hide() end; if t.number then t.number:Hide() end end
         for _,m in ipairs(markers) do m:Hide(); m.data=nil end
         return
     end
@@ -633,15 +704,26 @@ local function render(elapsed)
     local target=(-f)%tau
     if not heading or not DB.smooth then heading=target else heading=(heading+wrap(target-heading)*(1-math.exp(-elapsed*22)))%tau end
     local minimal, minimal2 = styleFlags()
-    local half=math.rad(DB.fov/2); local radius=DB.width/2-((minimal and 32) or (minimal2 and 20) or 15)
+    local theme=activeTheme
+    local half=math.rad(DB.fov/2); local radius=DB.width/2-(theme and theme.inset or ((minimal and 32) or (minimal2 and 20) or 15))
     frame.heading:SetText(DB.degrees and string.format('%03d°',math.floor(math.deg(heading)+.5)%360) or '')
     for _,t in ipairs(ticks) do
         local delta=wrap(t.angle-heading); local a=edgeAlpha(delta,half)
         if a>0 then
-            local x=delta/half*radius; t.line:ClearAllPoints(); t.line:SetPoint('TOP',frame,'TOP',x,-3); t.line:SetAlpha(a); t.line:SetShown(not minimal and not minimal2)
+            local x=delta/half*radius; t.line:ClearAllPoints()
+            if theme then
+                t.line:SetPoint(theme.tickUp and 'BOTTOM' or 'TOP',frame,'CENTER',x,theme.tickY or 0)
+                t.line:SetShown(not not theme.tick)
+            else t.line:SetPoint('TOP',frame,'TOP',x,-3); t.line:SetShown(not minimal and not minimal2) end
+            t.line:SetAlpha(a)
+            if t.number then
+                t.number:ClearAllPoints(); t.number:SetPoint('CENTER',frame,'CENTER',x,theme and theme.cardY or 0)
+                t.number:SetAlpha(a); t.number:SetShown(theme and theme.numbers==true or false)
+            end
             if t.text then
                 t.text:ClearAllPoints()
-                if minimal then
+                if theme then t.text:SetPoint('CENTER',frame,'CENTER',x,theme.cardY)
+                elseif minimal then
                     t.text:SetPoint('CENTER',frame,'CENTER',x,0)
                 elseif minimal2 then
                     t.text:SetPoint('CENTER',frame,'CENTER',x,-6)
@@ -650,7 +732,7 @@ local function render(elapsed)
                 end
                 t.text:SetAlpha(a); t.text:SetShown(DB.cardinals)
             end
-        else t.line:Hide(); if t.text then t.text:Hide() end end
+        else t.line:Hide(); if t.text then t.text:Hide() end; if t.number then t.number:Hide() end end
     end
     return half,radius
 end
@@ -659,6 +741,9 @@ local function renderMarkers(half,radius,elapsed)
     for i=#candidates,1,-1 do candidates[i]=nil end
     local best,bestScore
     local edgeLeft,edgeRight,hasTracked
+    local density=DB.markerDensity
+    local nearest
+    if density=="perType" then for k in pairs(nearestByKind) do nearestByKind[k]=nil end end
     if not preview and px and py and num(mapW) and num(mapH) and mapW>0 and mapH>0 then
         for sourceIndex=1,3 do
             local source=sourceIndex==1 and static or (sourceIndex==2 and dynamic or (resources and resources.Pins() or {}))
@@ -673,21 +758,39 @@ local function renderMarkers(half,radius,elapsed)
                         p.delta=delta; p.edge=edge; p.drawX=clamp(delta/half,-1,1)*radius
                         p.score=(p.focus and -10 or (p.resourceMatch and 4 or (p.resourceAge and 10 or kinds[p.kind][5])))*10000+dist
                         candidates[#candidates+1]=p
-                        if edge and p.focus then
-                            local priority=(p.questID==trackedQuestID and p.questID~=nil) and -1000000+dist or p.score
-                            p.edgePriority=priority
-                            if delta<0 then if not edgeLeft or priority<edgeLeft.edgePriority then edgeLeft=p end
-                            else if not edgeRight or priority<edgeRight.edgePriority then edgeRight=p end end
+                        -- Only ordinary visible markers compete for nearest. Focused
+                        -- destinations retain their usual visibility and edge behavior.
+                        if not p.focus then
+                            if density=='closest' then
+                                if not nearest or dist<nearest.distance or (dist==nearest.distance and p.key<nearest.key) then nearest=p end
+                            elseif density=='perType' then
+                                local previous=nearestByKind[p.kind]
+                                if not previous or dist<previous.distance or (dist==previous.distance and p.key<previous.key) then nearestByKind[p.kind]=p end
+                            end
                         end
-                        local score=math.abs(delta)+(p.focus and -.06 or 0)+(resourceKinds[p.kind] and (p.resourceMatch and 0 or (p.resourceAge and .04 or .08)) or 0)
-                        if not edge and math.abs(delta)<math.rad(12) and (not bestScore or score<bestScore) then best,bestScore=p,score end
                     end
                 end
             end
         end
     end
+    -- Compact in place before selecting facing labels and edge indicators.
+    -- This prevents a hidden pin from stealing the facing enlargement or label.
+    local kept=0
+    for _,p in ipairs(candidates) do
+        if density=='all' or p.focus or (density=='closest' and p==nearest) or (density=='perType' and p==nearestByKind[p.kind]) then
+            kept=kept+1; candidates[kept]=p; p.drawOrder=kept
+            if p.edge and p.focus then
+                local priority=(p.questID==trackedQuestID and p.questID~=nil) and -1000000+p.distance or p.score
+                p.edgePriority=priority
+                if p.delta<0 then if not edgeLeft or priority<edgeLeft.edgePriority then edgeLeft=p end
+                else if not edgeRight or priority<edgeRight.edgePriority then edgeRight=p end end
+            end
+            local score=math.abs(p.delta)+(p.focus and -.06 or 0)+(resourceKinds[p.kind] and (p.resourceMatch and 0 or (p.resourceAge and .04 or .08)) or 0)
+            if not p.edge and math.abs(p.delta)<math.rad(12) and (not bestScore or score<bestScore) then best,bestScore=p,score end
+        end
+    end
+    for i=#candidates,kept+1,-1 do candidates[i]=nil end
     -- Deterministic order for equal scores keeps exact overlaps from flickering.
-    for i,p in ipairs(candidates) do p.drawOrder=i end
     table.sort(candidates,function(a,b)
         if a==b then return false end
         if a==best then return true elseif b==best then return false end
@@ -701,6 +804,8 @@ local function renderMarkers(half,radius,elapsed)
     local minimal, minimal2 = styleFlags()
     local ease=1-math.exp(-(elapsed or 1/60)*18)
     local used=0
+    local lastLabelX=activeTheme and activeTheme.distances and DB.names and distanceLabelPositions
+    if lastLabelX then for i=#lastLabelX,1,-1 do lastLabelX[i]=nil end end
     for _,p in ipairs(candidates) do
         if used<#markers then
             used=used+1
@@ -708,11 +813,18 @@ local function renderMarkers(half,radius,elapsed)
             local activeQuest=p.focus and p.questID and (p.kind=='quests' or p.kind=='turnins')
             local base=activeQuest and 1.23 or (p.resourceMatch and 1.18 or 1)
             local goal=base+((p==best) and DB.iconEnlarge*(activeQuest and 1.05 or 1) or 0)
-            local scale=markerScales[p.key] or base
+            local fraction
+            if DB.distanceScale or (DB.distanceFade and not p.focus and p~=best) then fraction=distanceFraction(p) end
+            -- Multiply, rather than replace, the existing quest/resource/facing bonuses.
+            local distanceMultiplier=DB.distanceScale and (DB.distanceScaleMax+(DB.distanceScaleMin-DB.distanceScaleMax)*fraction) or 1
+            goal=goal*distanceMultiplier
+            local scale=markerScales[p.key] or base*distanceMultiplier
             scale=scale+(goal-scale)*ease; nextScales[p.key]=scale
-            local size=(minimal2 and (p.edge and 13 or 15) or 19)*DB.iconSize*scale
+            local theme=activeTheme
+            local size=(theme and (p.edge and theme.edgeIcon or theme.icon) or (minimal2 and (p.edge and 13 or 15) or 19))*DB.iconSize*scale
             m:ClearAllPoints()
-            if minimal then
+            if theme then m:SetPoint('CENTER',frame,'CENTER',p.drawX,theme.markerY)
+            elseif minimal then
                 m:SetPoint('CENTER',frame,'CENTER',p.drawX,16.5)
             elseif minimal2 then
                 m:SetPoint('CENTER',frame,'CENTER',p.drawX,1)
@@ -721,13 +833,20 @@ local function renderMarkers(half,radius,elapsed)
             end
             m:SetSize(size,size)
             local service=serviceByKind[p.kind]; local icon=path..(p.edge and (p.delta<0 and 'left' or 'right') or (p.resourceAge and resourceKinds[p.kind] and (k[1]..'Recent') or k[1])); if not p.edge and service then icon=nativeIcons[p.kind] or ('Interface\\Minimap\\Tracking\\'..service[4]) elseif not p.edge and p.kind=='taxi' then icon=nativeIcons.taxi or 'Interface\\Minimap\\Tracking\\FlightMaster' end; 
+            if theme then
+                local glyph=p.edge and (p.delta<0 and 'left' or 'right') or (p.kind=='quests' and 'objective' or p.kind=='turnins' and 'turnin' or p.kind)
+                icon=path..'Themes\\Icons\\'..theme.family..'\\'..glyph
+            end
             if m.lastIcon~=icon then m.icon:SetTexture(icon); m.lastIcon=icon end
             local r,g,b=k[2],k[3],k[4]; if activeQuest then r,g,b=color('trackedColor') elseif p.resourceAge and resourceKinds[p.kind] then r,g,b=1,1,1 end
+            if theme and not activeQuest then
+                if resourceKinds[p.kind] then if p.resourceAge then r,g,b=.96,.73,.27 end
+                else r,g,b=theme.rgb[1],theme.rgb[2],theme.rgb[3] end
+            end
             if m.lastR~=r or m.lastG~=g or m.lastB~=b then m.icon:SetVertexColor(r,g,b); m.lastR,m.lastG,m.lastB=r,g,b end
             local alpha=p.edge and .9 or math.max(.15,edgeAlpha(p.delta,half))
             if DB.distanceFade and not p.focus and p~=best then
-                local range=resourceKinds[p.kind] and math.min(DB.range,DB.resourceRange) or (serviceByKind[p.kind] and math.min(DB.range,DB.serviceRange) or DB.range)
-                alpha=alpha*(1-.65*clamp(p.distance/math.max(1,range),0,1))
+                alpha=alpha*(1-.65*fraction)
             end
             if resourceKinds[p.kind] and not p.resourceMatch then alpha=alpha*(p.resourceAge and .85 or .38) end
             if DB.focusMode and hasTracked and not activeQuest then alpha=alpha*(p==best and .75 or .35) end
@@ -736,7 +855,18 @@ local function renderMarkers(half,radius,elapsed)
                 m.edgeDistance:SetText(string.format('%d yd',math.floor(p.distance+.5)))
                 alpha=alpha*(.82+.18*math.sin((call(GetTime) or 0)*4))
             end
-            m.edgeDistance:SetShown(not not edgeLabel)
+            -- Wasteland's instrument layout also supports ordinary distances.
+            -- Do not add unreadable overlapping labels; higher-priority pins win.
+            local showDistance=edgeLabel
+            if lastLabelX then
+                local fits=true
+                for _,x in ipairs(lastLabelX) do if math.abs(x-p.drawX)<52*DB.textScale then fits=false; break end end
+                if edgeLabel or (fits and not p.edge and DB.names) then
+                    showDistance=true; lastLabelX[#lastLabelX+1]=p.drawX
+                    if not edgeLabel then m.edgeDistance:SetText(string.format('%d yd',math.floor(p.distance+.5))) end
+                end
+            end
+            m.edgeDistance:SetShown(not not showDistance)
             m:SetAlpha(alpha); m:Show()
         end
     end
@@ -745,7 +875,16 @@ local function renderMarkers(half,radius,elapsed)
     frame.detail:SetText(preview and 'Preview only — north fixed' or (arrivalPulse>0 and arrivalName and ('|cffffd27aArrived:|r '..arrivalName) or (best and string.format('%s  |cffaaa9a4· %d yd|r',best.name..(resourceKinds[best.kind] and (best.resourceMatch and " |cff8de58c[Matched]|r" or (best.resourceAge and (" |cffdfbd60[Last seen %ds]|r"):format(best.resourceAge) or " |cff999999[Possible]|r")) or ""),math.floor(best.distance+.5)) or '')))
 end
 local function change(key,value)
-    DB[key]=value; apply(); if refreshSettings then guarded('Settings refresh',refreshSettings) end
+    DB[key]=value
+    if key=='distanceScale' or key=='distanceFade' or key=='markerDensity' then
+        -- Render-only preferences require neither a layout rebuild nor map rescan.
+        refreshDensityButtons()
+    else apply() end
+    if refreshSettings then guarded('Settings refresh',refreshSettings) end
+end
+local function cycleDensity()
+    local current=DB.markerDensity
+    change('markerDensity',current=='all' and 'perType' or (current=='perType' and 'closest' or 'all'))
 end
 local function setAppearance(style, quiet)
     assignStyle(style)
@@ -755,12 +894,11 @@ local function setAppearance(style, quiet)
 end
 local function cycleAppearance()
     local s=getStyle()
-    if s=='classic' then setAppearance('minimal', true)
-    elseif s=='minimal' then setAppearance('minimal2', true)
-    else setAppearance('classic', true) end
+    for i,id in ipairs(appearanceOrder) do if id==s then setAppearance(appearanceOrder[i%#appearanceOrder+1],true); break end end
     printAC((appearanceNames[getStyle()] or 'Classic')..' appearance.')
 end
 local function openSettings()
+    if appearancePicker then appearancePicker:Hide() end
     if menu then menu:Hide() end
     if category and Settings and Settings.OpenToCategory then Settings.OpenToCategory(category:GetID())
     elseif panel and InterfaceOptionsFrame_OpenToCategory then InterfaceOptionsFrame_OpenToCategory(panel)
@@ -770,13 +908,37 @@ local function resetPosition() DB.x=0; DB.y=-60; apply() end
 local function button(parent,text,w,h,fn)
     local b=CreateFrame('Button',nil,parent,'UIPanelButtonTemplate'); b:SetSize(w,h); b:SetText(text); b:SetScript('OnClick',fn); return b
 end
+-- Direct selector: two columns, no cycling through eleven styles.
+local function showAppearancePicker(owner)
+    if not owner then cycleAppearance(); return end
+    if appearancePicker and appearancePicker:IsShown() and pickerOwner==owner then appearancePicker:Hide(); return end
+    if not appearancePicker then
+        local f=CreateFrame('Frame',nil,UIParent,'BackdropTemplate'); appearancePicker=f
+        f:SetSize(374,218); f:SetFrameStrata('TOOLTIP'); f:SetClampedToScreen(true); f:EnableMouse(true)
+        f:SetBackdrop({bgFile='Interface\\Buttons\\WHITE8X8',edgeFile='Interface\\Buttons\\WHITE8X8',edgeSize=1}); f:SetBackdropColor(.045,.047,.052,.98); f:SetBackdropBorderColor(.54,.48,.35,1)
+        local title=label(f,'CHOOSE APPEARANCE',12,'TOPLEFT',f,'TOPLEFT',12,-10); title:SetTextColor(.94,.80,.52)
+        f.choices={}
+        for i,id in ipairs(appearanceOrder) do
+            local selected=id
+            local b=button(f,appearanceNames[id],170,25,function() f:Hide(); setAppearance(selected) end)
+            b:SetPoint('TOPLEFT',f,'TOPLEFT',12+((i-1)%2)*180,-32-math.floor((i-1)/2)*29); f.choices[id]=b
+        end
+        if pcall(f.RegisterEvent,f,'GLOBAL_MOUSE_DOWN') then f:SetScript('OnEvent',function(self)
+            if self:IsShown() and not self:IsMouseOver() and not (pickerOwner and pickerOwner:IsMouseOver()) then self:Hide() end
+        end) end
+        f:Hide()
+    end
+    pickerOwner=owner; appearancePicker:ClearAllPoints(); appearancePicker:SetPoint('TOPLEFT',owner,'BOTTOMLEFT',0,-4)
+    for id,b in pairs(appearancePicker.choices) do b:SetText((id==getStyle() and '> ' or '')..appearanceNames[id]) end
+    appearancePicker:Show()
+end
 local tips={
  herbs='Show known herb spawn locations from optional QuestieDB.',ores='Show known mining spawn locations from optional QuestieDB.',resourceConfirmed='Hide possible and last-seen spawns; show only a unique estimated match to the currently detected interaction object.',resourceRange='Maximum resource marker distance. Also limited by the overall tracking distance.',
  enabled='Show or hide the compass. /ac always opens settings.',locked='Prevent dragging the compass. Icons and menus still work.',smooth='Ease direction changes instead of snapping instantly.',hideCombat='Hide the compass during combat.',zone='Show your current subzone or zone below the compass.',names='Show the name and distance of the marker you are facing.',degrees='Show your heading in degrees from north.',edges='Keep focused destinations visible when outside the field of view.',snapCenter='Keep the compass horizontally centered while allowing vertical movement.',questGlow='Illuminate the compass inside the actively tracked quest objective area.',cardinals='Show N, NE, E, SE, S, SW, W and NW. Tick marks and icons remain available.',clickThrough='Allow mouse input to pass through the compass and all its markers. Use /ac to restore interaction.',
- edgeDetails='Show distance and a gentle pulse on the most important destination at either edge.',arrivalPulse='Pulse when approaching a pinned destination or tracked quest turn-in.',focusMode='Dim other markers while a tracked quest is on the current map.',distanceFade='Gradually dim distant non-focused markers.',
+ edgeDetails='Show distance and a gentle pulse on the most important destination at either edge.',arrivalPulse='Pulse when approaching a pinned destination or tracked quest turn-in.',focusMode='Dim other markers while a tracked quest is on the current map.',distanceFade='Gradually dim distant non-focused markers, except the marker you are facing.',distanceScale='Smoothly scale icons between the configured nearby maximum and distant minimum. Existing quest, resource and facing size bonuses remain.',distanceScaleMin='Size multiplier at the effective tracking limit. Applies only when distance-based icon scaling is enabled.',distanceScaleMax='Size multiplier at close range. Applies only when distance-based icon scaling is enabled.',markerDensity='All: normal tracking. Closest per type: nearest visible marker in each category. Closest only: nearest ordinary visible marker. Focused quests and destinations are retained in all modes.',
  width='Horizontal width of the compass before UI scaling.',scale='Scale the entire compass, including text and icons.',iconSize='Scale all marker icons relative to the chosen appearance.',iconEnlarge='Extra marker size when facing it. Zero disables the extra enlargement.',opacity='Opacity of the compass artwork, not the marker icons.',textScale='Scale compass direction letters, names, zone text and edge distances.',glowStrength='Adjust the intensity of quest-area and arrival illumination.',fov='Angular field of view across the compass.',range='Maximum ordinary marker distance. Focused destinations can remain visible farther away.',serviceRange='Maximum range for nearby service markers, also limited by tracking distance.',
  quests='Show quest objective pins exposed by the game.',turnins='Show quest turn-in locations.',available='Show available quest pins exposed by the game.',waypoint='Display the existing native map waypoint; does not change it.',poi='Show generic points of interest from native map data.',taxi='Show friendly and neutral flight masters, including undiscovered routes.',party='Show party members when map coordinates are available.',corpse='Show your corpse location when available.',custom='Show the addon-only custom destination. Shift-click a fixed marker or use /ac way.',lowQuests='Include available quest pins identified as trivial.',settlement='Show settlement locations exposed by native map data.',cave='Show cave and mine locations exposed by native map data.',tower='Show tower and fort locations exposed by native map data.',entrance='Show native dungeon and other instance entrances.',raidEntrance='Show native raid entrances when their type is available.',
- barTint='Tint the artwork of all three appearances. White preserves the original artwork.',directionColor='Color of the cardinal and intercardinal letters.',trackedColor='Color of the actively tracked quest icon.',questColor='Base color of the quest objective-area glow.',arrivalColor='Base color of the destination arrival pulse.'}
+ barTint='Tint artwork in all appearances. White restores the selected theme palette.',directionColor='Color of the cardinal and intercardinal letters. The default uses the selected theme palette.',trackedColor='Color of the actively tracked quest icon.',questColor='Base color of the quest objective-area glow.',arrivalColor='Base color of the destination arrival pulse.'}
 for _,c in ipairs(services) do tips[c[1]]='Show known '..c[2]..' locations when optional QuestieDB data is available.' end
 local function tip(widget,title,description)
     widget:SetScript('OnEnter',function(self)
@@ -800,7 +962,7 @@ local function makeMenu()
     local trackingTop, rowStep = 50, 25
     local dividerY = trackingTop + (rows-1)*rowStep + 24 + 6
     local quickTop = dividerY + 37
-    local quickStep, quickRows = 26, 4
+    local quickStep, quickRows = 26, 5
     local footerDivider = quickTop + (quickRows-1)*quickStep + 24 + 12
     local menuHeight = footerDivider + 12 + 24 + 12
     menu=CreateFrame('Frame',nil,UIParent,'BackdropTemplate'); menu:SetSize(530,menuHeight); menu:SetFrameStrata('DIALOG'); menu:EnableMouse(true)
@@ -819,21 +981,25 @@ local function makeMenu()
     controls[#controls+1]=check(menu,'Edge distance and pulse','edgeDetails',10,-(quickTop+2*quickStep))
     controls[#controls+1]=check(menu,'Distance-based fading','distanceFade',270,-(quickTop+2*quickStep))
     controls[#controls+1]=check(menu,'Destination arrival pulse','arrivalPulse',10,-(quickTop+3*quickStep))
-    local appearance=button(menu,'',190,22,cycleAppearance); appearance:SetPoint('TOPLEFT',menu,'TOPLEFT',270,-(quickTop+3*quickStep+1)); appearanceButtons[#appearanceButtons+1]=appearance
+    local appearance=button(menu,'',240,22,showAppearancePicker); appearance:SetPoint('TOPLEFT',menu,'TOPLEFT',270,-(quickTop+3*quickStep+1)); appearanceButtons[#appearanceButtons+1]=appearance
+    controls[#controls+1]=check(menu,'Distance-based icon scaling','distanceScale',10,-(quickTop+4*quickStep))
+    local density=button(menu,'',240,22,cycleDensity); density:SetPoint('TOPLEFT',menu,'TOPLEFT',270,-(quickTop+4*quickStep+1)); densityButtons[#densityButtons+1]=density; tip(density,'Marker density',tips.markerDensity)
     local footerLine=line(menu,'ARTWORK',.5,.46,.35,.6); footerLine:SetPoint('TOPLEFT',12,-footerDivider); footerLine:SetPoint('TOPRIGHT',-12,-footerDivider); footerLine:SetHeight(1)
     local settings=button(menu,'Addon settings',150,24,openSettings); settings:SetPoint('BOTTOMLEFT',10,12)
     local close=button(menu,'Close',76,24,function() menu:Hide() end); close:SetPoint('BOTTOMRIGHT',-10,12)
     function menu:ToggleMenu()
+        if appearancePicker then appearancePicker:Hide() end
         if self:IsShown() then self:Hide(); return end
         for _,b in ipairs(controls) do b:SetChecked(DB[b.key]) end
-        refreshAppearanceButtons()
+        refreshAppearanceButtons(); refreshDensityButtons()
         self:ClearAllPoints(); self:SetPoint('TOP',frame,'BOTTOM',0,-38); self:Show()
     end
+    menu:SetScript('OnHide',function() if appearancePicker then appearancePicker:Hide() end end)
     menu:Hide()
     if type(menu.RegisterEvent)=='function' then
         local ok=pcall(menu.RegisterEvent,menu,'GLOBAL_MOUSE_DOWN')
         if ok then menu:SetScript('OnEvent',function(self)
-            if self:IsShown() and not self:IsMouseOver() and not frame:IsMouseOver() then self:Hide() end
+            if self:IsShown() and not self:IsMouseOver() and not frame:IsMouseOver() and not (appearancePicker and appearancePicker:IsShown() and appearancePicker:IsMouseOver()) then self:Hide(); if appearancePicker then appearancePicker:Hide() end end
         end) end
     end
 end
@@ -863,9 +1029,9 @@ end
 local function makeSettings()
     panel=CreateFrame('Frame'); panel.name='Azerim - Compass'
     local scroll=CreateFrame('ScrollFrame',nil,panel,'UIPanelScrollFrameTemplate'); scroll:SetPoint('TOPLEFT',8,-8); scroll:SetPoint('BOTTOMRIGHT',-28,8)
-    local content=CreateFrame('Frame',nil,scroll); content:SetSize(510,2040); scroll:SetScrollChild(content)
+    local content=CreateFrame('Frame',nil,scroll); content:SetSize(510,2200); scroll:SetScrollChild(content)
     local title=label(content,'Azerim - Compass',22,'TOPLEFT',content,'TOPLEFT',16,-12); title:SetTextColor(.94,.80,.52)
-    label(content,'Skyrim-inspired navigation for WoW: Forever  |  v1.0.4',12,'TOPLEFT',content,'TOPLEFT',16,-41)
+    label(content,'Skyrim-inspired navigation for WoW: Forever  |  v1.2.0',12,'TOPLEFT',content,'TOPLEFT',16,-41)
     local controls,sliders,swatches={},{},{}
     local function addCheck(text,key,x,y) controls[#controls+1]=check(content,text,key,x,y) end
     local function section(text,y)
@@ -881,7 +1047,7 @@ local function makeSettings()
     addCheck('Snap to screen center','snapCenter',16,-211); addCheck('Quest objective area glow','questGlow',260,-211)
     addCheck('Show cardinal directions','cardinals',16,-240); addCheck('Click-through mode','clickThrough',260,-240)
     section('APPEARANCE',-282)
-    local appearance=button(content,'',220,24,cycleAppearance); appearance:SetPoint('TOPLEFT',content,'TOPLEFT',16,-310); appearanceButtons[#appearanceButtons+1]=appearance; tip(appearance,'Appearance','Click to cycle Classic, Minimal and Minimal2.')
+    local appearance=button(content,'',250,24,showAppearancePicker); appearance:SetPoint('TOPLEFT',content,'TOPLEFT',16,-310); appearanceButtons[#appearanceButtons+1]=appearance; tip(appearance,'Appearance','Choose any of eleven appearances. All navigation options remain available.')
     local function slider(text,key,min,max,step,y,format)
         local name=label(content,text,12,'TOPLEFT',content,'TOPLEFT',16,y)
         local value=label(content,'',12,'TOPRIGHT',content,'TOPRIGHT',-25,y)
@@ -892,8 +1058,8 @@ local function makeSettings()
         local entry={widget=s,key=key,value=value,format=format,step=step}; sliders[#sliders+1]=entry
         local function update(v)
             DB[key]=clamp(math.floor(v/step+.5)*step,min,max); value:SetText(format(DB[key]))
-            if key=='textScale' then updateHudFonts()
-            elseif key~='iconSize' and key~='iconEnlarge' and key~='glowStrength' then
+            if key=='textScale' then if activeTheme then apply() else updateHudFonts() end
+            elseif key~='iconSize' and key~='iconEnlarge' and key~='glowStrength' and key~='distanceScaleMin' and key~='distanceScaleMax' then
                 local wasDirty=dirty; apply()
                 if key~='range' and key~='serviceRange' and key~='resourceRange' then dirty=wasDirty end
             end
@@ -931,18 +1097,22 @@ local function makeSettings()
     section('IMMERSIVE NAVIGATION',-1032)
     addCheck('Edge distance and pulse','edgeDetails',16,-1060); addCheck('Destination arrival pulse','arrivalPulse',260,-1060)
     addCheck('Focus mode','focusMode',16,-1089); addCheck('Distance-based fading','distanceFade',260,-1089)
-    section('TRACKING CATEGORIES',-1133)
-    for i,c in ipairs(categories) do local col=(i-1)%2; local row=math.floor((i-1)/2); addCheck(c[2],c[1],16+244*col,-1161-row*29) end
-    local note=label(content,'Service pins require optional QuestieDB (contract 4+).\nKnown locations, not live minimap dots.\nLandmarks and entrances depend on native map data.\nCompass tracking is independent of your minimap settings.',12,'TOPLEFT',content,'TOPLEFT',16,-1554); note:SetJustifyH('LEFT'); note:SetTextColor(.69,.69,.69)
-    local providerLabel=label(content,'',11,'TOPLEFT',content,'TOPLEFT',16,-1632); providerLabel:SetTextColor(.83,.76,.57)
-    section('RESOURCE TRACKING (QUESTIEDB)',-1670)
-    addCheck('Only show matched resources','resourceConfirmed',16,-1698)
-    slider('Resource tracking distance','resourceRange',25,300,25,-1735,function(v) return ('%d yd'):format(v) end)
-    local resourceNote=label(content,'Faded = possible spawn. Bright = estimated live match.\nGold = last seen within 60s; current presence unknown.\nRequires QuestieDB. Diagnostics: /ac resources',11,'TOPLEFT',content,'TOPLEFT',16,-1790); resourceNote:SetJustifyH('LEFT'); resourceNote:SetTextColor(.69,.69,.69)
-    local resourceLabel=label(content,'',11,'TOPLEFT',content,'TOPLEFT',16,-1842); resourceLabel:SetTextColor(.83,.76,.57)
-    local reset=button(content,'Reset position',140,26,resetPosition); reset:SetPoint('TOPLEFT',16,-1870); tip(reset,'Reset position','Move the compass to its original position without changing other settings.')
+    addCheck('Distance-based icon scaling','distanceScale',16,-1118)
+    local density=button(content,'',225,24,cycleDensity); density:SetPoint('TOPLEFT',content,'TOPLEFT',260,-1118); densityButtons[#densityButtons+1]=density; tip(density,'Marker density',tips.markerDensity)
+    slider('Distance scaling minimum (far)','distanceScaleMin',.25,1,.05,-1160,function(v) return ('%d%%'):format(math.floor(v*100+.5)) end)
+    slider('Distance scaling maximum (near)','distanceScaleMax',1,2,.05,-1215,function(v) return ('%d%%'):format(math.floor(v*100+.5)) end)
+    section('TRACKING CATEGORIES',-1293)
+    for i,c in ipairs(categories) do local col=(i-1)%2; local row=math.floor((i-1)/2); addCheck(c[2],c[1],16+244*col,-1321-row*29) end
+    local note=label(content,'Service pins require optional QuestieDB (contract 4+).\nKnown locations, not live minimap dots.\nLandmarks and entrances depend on native map data.\nCompass tracking is independent of your minimap settings.',12,'TOPLEFT',content,'TOPLEFT',16,-1714); note:SetJustifyH('LEFT'); note:SetTextColor(.69,.69,.69)
+    local providerLabel=label(content,'',11,'TOPLEFT',content,'TOPLEFT',16,-1792); providerLabel:SetTextColor(.83,.76,.57)
+    section('RESOURCE TRACKING (QUESTIEDB)',-1830)
+    addCheck('Only show matched resources','resourceConfirmed',16,-1858)
+    slider('Resource tracking distance','resourceRange',25,300,25,-1895,function(v) return ('%d yd'):format(v) end)
+    local resourceNote=label(content,'Faded = possible spawn. Bright = estimated live match.\nGold = last seen within 60s; current presence unknown.\nRequires QuestieDB. Diagnostics: /ac resources',11,'TOPLEFT',content,'TOPLEFT',16,-1950); resourceNote:SetJustifyH('LEFT'); resourceNote:SetTextColor(.69,.69,.69)
+    local resourceLabel=label(content,'',11,'TOPLEFT',content,'TOPLEFT',16,-2002); resourceLabel:SetTextColor(.83,.76,.57)
+    local reset=button(content,'Reset position',140,26,resetPosition); reset:SetPoint('TOPLEFT',16,-2030); tip(reset,'Reset position','Move the compass to its original position without changing other settings.')
     local unlock=button(content,'Reset all settings',150,26,function() for k,v in pairs(defaults) do DB[k]=v end; validateColors(true); DB.customPoint=nil; arrivalStates={}; arrivalPulse=0; arrivalName=nil; apply(); refreshSettings() end); unlock:SetPoint('LEFT',reset,'RIGHT',10,0); tip(unlock,'Reset all settings','Restore all addon defaults, including colors and the current custom destination.')
-    label(content,'Right-click for tracking options. Shift-click a fixed marker to pin it.\n/ac opens settings, even in click-through mode. /ac clear removes the pin.',11,'TOPLEFT',content,'TOPLEFT',16,-1912)
+    label(content,'Right-click for tracking options. Shift-click a fixed marker to pin it.\n/ac opens settings, even in click-through mode. /ac clear removes the pin.',11,'TOPLEFT',content,'TOPLEFT',16,-2072)
     refreshSettings=function()
         panel.syncing=true
         providerLabel:SetText(providerStatus)
@@ -950,10 +1120,10 @@ local function makeSettings()
         for _,b in ipairs(controls) do b:SetChecked(DB[b.key]) end
         for _,s in ipairs(sliders) do s.widget:SetValue(DB[s.key]); s.value:SetText(s.format(DB[s.key])) end
         for _,refresh in ipairs(swatches) do refresh() end
-        refreshAppearanceButtons()
+        refreshAppearanceButtons(); refreshDensityButtons()
         panel.syncing=false
     end
-    panel:SetScript('OnShow',refreshSettings); refreshSettings()
+    panel:SetScript('OnShow',refreshSettings); panel:SetScript('OnHide',function() if appearancePicker then appearancePicker:Hide() end end); refreshSettings()
     if Settings and type(Settings.RegisterCanvasLayoutCategory)=='function' and type(Settings.RegisterAddOnCategory)=='function' then
         category=Settings.RegisterCanvasLayoutCategory(panel,'Azerim - Compass'); Settings.RegisterAddOnCategory(category)
     elseif type(InterfaceOptions_AddCategory)=='function' then InterfaceOptions_AddCategory(panel) end
@@ -978,7 +1148,7 @@ local function slash(msg)
         setAppearance(getStyle()=='minimal2' and 'classic' or 'minimal2')
     elseif cmd=='style' then
         local style = (rest or ''):lower()
-        if style=='classic' or style=='minimal' or style=='minimal2' then setAppearance(style) else printAC('Usage: /ac style classic|minimal|minimal2') end
+        if appearanceNames[style] then setAppearance(style) else printAC('Usage: /ac style '..styleUsage) end
     elseif cmd=='preview' then
         preview=not preview; heading=nil; printAC(preview and 'Preview ON: fixed north, no tracking.' or 'Preview OFF: live facing.'); if preview then frame.detail:Show() else frame.detail:SetShown(DB.names) end
     elseif cmd=='resources' then
@@ -989,11 +1159,11 @@ local function slash(msg)
             printAC('Herbs='..tostring(DB.herbs)..' | Ore='..tostring(DB.ores)..' | Matched only='..tostring(DB.resourceConfirmed)..' | Range='..DB.resourceRange)
         else printAC('Resource module unavailable') end
     elseif cmd=='debug' then
-        printAC('v1.0.4 | HUD: '..tostring(ready)..' | Menu: '..tostring(menu and type(menu.ToggleMenu)=='function' or false)..' | Settings: '..tostring(refreshSettings~=nil)..' | Last facing: '..lastFacing)
+        printAC('v1.2.0 | HUD: '..tostring(ready)..' | Menu: '..tostring(menu and type(menu.ToggleMenu)=='function' or false)..' | Settings: '..tostring(refreshSettings~=nil)..' | Last facing: '..lastFacing)
         guarded('Native icon lookup',refreshNative); guarded('Map position',refreshMap); guarded('Map pins',rebuild); printAC(providerStatus); printAC('Style: '..tostring(getStyle())..' | Center snap: '..tostring(DB.snapCenter)..' | Text size: '..tostring(DB.textScale)..' | Glow: '..tostring(DB.glowStrength))
         for _,stage in ipairs(issueOrder) do printAC(stage..': '..issues[stage]) end
         if #issueOrder==0 then printAC('No caught errors.') end
-        printAC('Navigation: focus='..tostring(DB.focusMode)..' | distance fade='..tostring(DB.distanceFade)..' | edge details='..tostring(DB.edgeDetails)..' | arrival='..tostring(DB.arrivalPulse))
+        printAC('Navigation: focus='..tostring(DB.focusMode)..' | distance fade='..tostring(DB.distanceFade)..' | distance scale='..tostring(DB.distanceScale)..(' (%d%%–%d%%)'):format(math.floor(DB.distanceScaleMin*100+.5),math.floor(DB.distanceScaleMax*100+.5))..' | density='..DB.markerDensity..' | edge details='..tostring(DB.edgeDetails)..' | arrival='..tostring(DB.arrivalPulse))
         printAC('Quest blob: '..tostring(blobQuest)..' | Inside: '..tostring(blobInside)..' | '..blobSource)
         printAC('Preview: '..tostring(preview)); local counts={}; for _,p in ipairs(static) do counts[p.kind]=(counts[p.kind] or 0)+1 end
         local f=call(GetPlayerFacing); printAC('Map: '..tostring(mapID)..' | Facing: '..(num(f) and ('%.2f'):format(f) or 'unavailable')..' | Pins: '..#static)
@@ -1002,7 +1172,7 @@ local function slash(msg)
         printAC('Flight masters filtered: opposing='..taxiOpposing..' | unknown faction='..taxiUnknown)
         if resources then printAC(resources.Status()); printAC(resources.Debug()) end
         local h=_G.AzerimCollection; printAC('Collection: '..(type(h)=='table' and tostring(h.revision or '?') or 'unavailable'))
-    else printAC('/ac settings | lock | center | toggle | reset | way X Y [name] | clear | minimal | minimal2 | style classic|minimal|minimal2 | preview | resources | debug') end
+    else printAC('/ac settings | lock | center | toggle | reset | way X Y [name] | clear | minimal | minimal2 | style NAME | preview | resources | debug') end
 end
 local driver=CreateFrame('Frame'); driver:RegisterEvent('ADDON_LOADED')
 local mapTimer,posTimer,partyTimer,scanTimer,drawTimer,drawElapsed=0,0,0,0,0,0
@@ -1058,11 +1228,12 @@ driver:SetScript('OnEvent',function(self,event,arg,arg2)
     if event=='ADDON_LOADED' then
         if arg~=ADDON then return end
         AzerothCompassDB=type(AzerothCompassDB)=='table' and AzerothCompassDB or {}; DB=AzerothCompassDB
-        if DB.style~='classic' and DB.style~='minimal' and DB.style~='minimal2' then DB.style = DB.minimal and 'minimal' or 'classic' end
+        if not appearanceNames[DB.style] then DB.style = DB.minimal and 'minimal' or 'classic' end
         if DB.poi==false then for _,c in ipairs(landmarkKinds) do if DB[c[1]]==nil then DB[c[1]]=false end end end
         for k,v in pairs(defaults) do if type(DB[k])~=type(v) then DB[k]=v end end
+        if not densityNames[DB.markerDensity] then DB.markerDensity=defaults.markerDensity end
         DB.minimal = (DB.style=='minimal'); validateColors(false)
-        for _,b in ipairs({{'width',320,900},{'scale',.6,1.5},{'opacity',0,1},{'fov',90,240},{'range',100,10000},{'serviceRange',50,1500},{'iconSize',.5,2},{'iconEnlarge',0,1},{'textScale',.8,1.5},{'glowStrength',.25,1.5},{'resourceRange',25,300}}) do local k=b[1]; DB[k]=num(DB[k]) and clamp(DB[k],b[2],b[3]) or defaults[k] end
+        for _,b in ipairs({{'width',320,900},{'scale',.6,1.5},{'opacity',0,1},{'fov',90,240},{'range',100,10000},{'serviceRange',50,1500},{'iconSize',.5,2},{'iconEnlarge',0,1},{'textScale',.8,1.5},{'glowStrength',.25,1.5},{'resourceRange',25,300},{'distanceScaleMin',.25,1},{'distanceScaleMax',1,2}}) do local k=b[1]; DB[k]=num(DB[k]) and clamp(DB[k],b[2],b[3]) or defaults[k] end
         if not num(DB.x) then DB.x=0 end; if not num(DB.y) then DB.y=-60 end
         SLASH_AZEROTHCOMPASS1='/ac'; SLASH_AZEROTHCOMPASS2='/azerothcompass'; SlashCmdList.AZEROTHCOMPASS=slash
         self:UnregisterEvent('ADDON_LOADED'); for _,e in ipairs(events) do pcall(self.RegisterEvent,self,e) end

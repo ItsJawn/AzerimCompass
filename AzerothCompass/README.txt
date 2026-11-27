@@ -1,7 +1,7 @@
-AZERIM - COMPASS — 1.0.4
+AZERIM - COMPASS — 1.2.0
 World of Warcraft: Forever (Interface 16001)
 
-A Skyrim-inspired compass HUD with three customizable appearances, quest
+A Skyrim-inspired compass HUD with eleven customizable appearances, quest
 tracking, animated objective-area highlighting, landmarks, and custom
 waypoints. No required dependencies. Optional QuestieDB adds service and resource locations.
 
@@ -24,6 +24,9 @@ Snap to screen center is available in the right-click menu and addon settings.
 When enabled, dragging still changes height but the bar snaps horizontally to center
 on release. Existing saved positions are unchanged until snap is enabled.
 Icons may overlap at their actual bearings, with higher-priority markers drawn on top.
+Distance-based fading and icon scaling can be enabled independently. Marker density
+can be set to All, Closest per type, or Closest only from either settings menu.
+Closest modes use eligible markers currently in view, retaining focused destinations.
 The existing 28-marker display cap remains. Player position sampling targets 60 Hz,
 party positions 20 Hz, and drawing up to 120 Hz, subject to client frame rate.
 Full map-pin scans retain the three-second/event-driven schedule.
@@ -41,7 +44,7 @@ COMMANDS
 /ac debug — print initialization errors, readable facing, map coordinates and available enabled map-pin counts
 /ac minimal — toggle the original Minimal appearance
 /ac minimal2 — toggle the new Minimal2 appearance
-/ac style classic|minimal|minimal2 — set an appearance directly
+/ac style NAME — set an appearance directly (see keys below)
 /ac preview — toggle fixed north preview (not live directions)
 /ac help — command list
 
@@ -73,7 +76,7 @@ APPEARANCE
 Classic remains the default. Minimal keeps the thin metal strip with knotwork
 end caps and floating icons. Minimal2 is a slimmer center-line presentation with
 a faint center glow, understated marker placement and the current target label
-presented above the bar. Right-click the compass or use /ac style classic|minimal|minimal2.
+presented above the bar. Right-click the compass and open the appearance picker, or use /ac style NAME.
 /ac minimal and /ac minimal2 remain available as quick toggles. Bar opacity still
 affects the decorative line treatment in Minimal and Minimal2. v0.4.0 adds Text
 size and Glow intensity sliders so players can tune readability and visual impact
@@ -339,3 +342,59 @@ Supports Forever Interface 16001; other clients are not verified.
   by readable soft-interaction data. No interaction CVars or minimap settings
   are modified. /ac resources remains available for troubleshooting.
 - Existing saved settings and Azerim Collection embed kit are preserved.
+
+1.1.0 — VISUAL BEHAVIOR UPDATE
+- Independent distance-based icon scaling, off by default. Icons smoothly
+  scale from 115% nearby to 80% at their effective tracking range. The size
+  multiplier uses the same category-specific distance fraction as fading,
+  and combines with existing facing, tracked quest and matched resource bonuses.
+- Distance-based fading remains independent and retains its existing behavior,
+  including exemptions for focused destinations and the marker being faced.
+- Marker density: All (default), Closest per type, or Closest only. Closest modes
+  choose the nearest eligible ordinary marker(s) within the current field of view,
+  after range and category filtering. Focused quests and pinned destinations
+  retain their existing edge and visibility behavior in all modes. The existing
+  resource candidate limit and 28-marker HUD cap remain in effect.
+- Both controls are available in the right-click menu and addon settings, with
+  hover explanations. Density cycles through the three modes. Visual-only
+  changes do not trigger map rescans. /ac debug reports both settings.
+- Existing saved settings and all three themes are preserved; no new dependencies,
+  native minimap changes, or changes to resource matching or Collection integration.
+- Targeted Lua mock tests passed for initialization, saved defaults, all density
+  modes, range and field-of-view filtering, focused edges, stable ties, label
+  selection, all 12 theme/toggle combinations, easing, resource states,
+  matched-only filtering, and context menu bounds. Live-client appearance and
+  performance still need verification.
+
+1.1.1 — DISTANCE SCALING CUSTOMIZATION
+- Added independent minimum (25–100%, default 80%) and maximum (100–200%, default 115%) distance scaling sliders in Immersive Navigation, with individual reset buttons.
+- Changes apply live when distance scaling is enabled; fading and existing icon size bonuses remain independent.
+- Saved settings retain the previous default appearance. No other feature changes.
+
+1.2.0 — THEME EXPANSION
+Choose an appearance directly in the right-click menu or addon settings.
+Style keys for /ac style NAME:
+ classic = Classic; minimal = Minimal; minimal2 = Minimal2
+ edge = Gilded Edge (EdgeUI-inspired); nordic = Frostforged (Nordic UI-inspired)
+ imperial = Imperial Relic (Oblivion-inspired); frontier = Frontier (New World)
+ vaultline = Vaultline (Fallout 3); ranger = Mojave Ranger (New Vegas)
+ wasteland = Wasteland (Fallout 4); horizon = Skytrail (Horizon-inspired)
+The new themes have custom rail geometry, icon families and aligned pulse masks.
+Existing global color preferences are retained. White compass bar tint and the
+original direction-color default select each theme's native palette; other colors
+are applied directly. Quest, arrival and resource states keep semantic coloring.
+Wasteland shows extra spaced distance labels when objective names are enabled;
+Frontier includes numerical ruler ticks. The numerical heading setting controls
+the central heading separately. No enemy radar or new tracking sources are added.
+All assets are original, drawn for this addon. References and community feedback:
+https://www.nexusmods.com/skyrimspecialedition/mods/130983
+https://www.nexusmods.com/skyrimspecialedition/mods/49881
+https://www.nexusmods.com/skyrimspecialedition/mods/64249
+https://www.reddit.com/r/skyrimmods/comments/1l6sjs5/
+https://www.newworld.com/en-us/game/releases/june-part-1
+https://www.newworld.com/en-us/game/releases/march-update-heart-of-madness
+https://www.reddit.com/r/oblivion/comments/1sa2giq/remaster_stuff/
+https://www.reddit.com/r/falloutnewvegas/comments/nern9r/
+https://www.nexusmods.com/fallout4/mods/52549
+https://www.nexusmods.com/fallout4/mods/110462
+https://blog.playstation.com/2022/02/10/accessibility-features-in-horizon-forbidden-west/
