@@ -1,9 +1,9 @@
-AZERIM - COMPASS — 1.0.0
+AZERIM - COMPASS — 1.0.4
 World of Warcraft: Forever (Interface 16001)
 
 A Skyrim-inspired compass HUD with three customizable appearances, quest
 tracking, animated objective-area highlighting, landmarks, and custom
-waypoints. No required dependencies. Optional QuestieDB adds service locations.
+waypoints. No required dependencies. Optional QuestieDB adds service and resource locations.
 
 INSTALLATION
 Extract the AzerothCompass folder into World of Warcraft/_forever_/Interface/AddOns/.
@@ -29,7 +29,9 @@ party positions 20 Hz, and drawing up to 120 Hz, subject to client frame rate.
 Full map-pin scans retain the three-second/event-driven schedule.
 
 COMMANDS
-/ac or /ac settings or /azerim — open options
+/ac or /ac settings or /azerothcompass — open Compass options
+/azerim — open Azerim Collection
+/azerim compass — open Compass options
 /ac lock — toggle position lock
 /ac center — toggle horizontal center snap (keeps vertical position)
 /ac toggle — toggle the compass
@@ -252,3 +254,88 @@ Promotes the v0.9.1 build to its first public release, with the official icon,
 all existing features and the same SavedVariables identity. No functional
 changes from v0.9.1. Release package metadata and documentation updated.
 Supports Forever Interface 16001; other clients are not verified.
+
+
+1.0.1 — COLLECTION AND FACTION FILTERING
+- Embedded Collection API 1 revision 4, including its unmodified UI, assets,
+  and shared native AddOn Compartment launcher. /azerim opens the Collection;
+  /azerim compass or /ac opens Compass settings. No minimap button is added.
+- Real Compass module card exposes enable/disable and settings outside combat.
+  No Minimap positioning adapter is registered: no cross-addon bearing or
+  position integration is implemented here.
+- AzerothCompassDB is unchanged; AzerothCompassCollectionDB is separate and
+  stores the Collection window layout when Compass owns the shared window.
+- Native flight masters now show only known friendly and neutral nodes,
+  including undiscovered ones. Unclassified faction values are omitted rather
+  than guessed; /ac debug reports excluded opposing and unknown counts.
+  Existing faction-filtered QuestieDB fallback remains; it cannot restore a
+  location explicitly classified as opposing by native data.
+- Gathering nodes are not included. Known node coordinates could be supplied
+  by an optional database in a future build; live resource blips are not read.
+- The shared launcher requires the native AddOn Compartment API. /azerim is
+  the fallback. Keep all Azerim embedded copies on the same kit revision.
+- Fully restart WoW to load the new files. Native UI, launcher and actual map
+  faction metadata still need live verification.
+
+
+1.0.2 — EXPERIMENTAL RESOURCE TRACKING
+- Optional QuestieDB contract 4 provider for herbalism and mining spawn points.
+  Enable either category in the right-click menu or settings; both default OFF.
+  A curated English name list of classic resources is resolved through the public
+  Object.IdsByName and Object.spawns APIs (Get fallback); no spawn database is
+  bundled. Coverage of Forever-specific nodes and non-English names is not
+  guaranteed. Area IDs use the existing QuestieDB ZoneDB UI-map mapping.
+- Resource tracking distance: 25–300 yd, default 150 yd, limited by overall
+  tracking distance. Includes an individual slider reset. Maximum 24 nearby
+  resource candidates, still subject to the existing 28-marker HUD cap and FOV.
+- Faded markers are possible spawns, not evidence of a live node. The current
+  softinteract GameObject GUID supplies a readable exact object ID, when exposed.
+  Only a unique matching database point within max(35 yd, configured interaction
+  distance + 5 yd) is brightened; if that envelope exceeds 100 yd, no match is
+  promoted. This is an experimental heuristic, not measured client detection
+  range or direct object position. A unique match can still be incorrect if
+  database coverage or coordinates are incomplete. Multiple matches remain
+  unverified. No match is persisted; refresh every 0.2 sec while HUD is visible.
+- "Only show matched resources" hides all unverified locations. A missing object
+  is not evidence of despawn. Native interaction targeting must already be enabled
+  to get live matches. No CVars, minimap preferences or protected data are changed.
+- /ac resources prints index counts, current map, detected object name and ID,
+  candidate count, closest matching coordinate distance, and match status.
+  /ac debug also includes resource status. Initial indexing is incremental and
+  only starts if either resource category is enabled. No new required dependency.
+- Collection kit and faction filtering from 1.0.1 remain unchanged. Existing saved
+  settings are preserved. Fully restart WoW after installing (new Lua and art).
+- Lua 5.4 mock tests passed for the 1.0.1 integration/faction suite, resource
+  indexing and map conversion, deduplication, unique and ambiguous matches,
+  missing/restricted GUIDs, disabled categories, map isolation and actual marker
+  renderer on all three themes. Live client coverage, precision, settings visuals
+  and real performance remain to be tested.
+
+1.0.3 — EXPERIMENTAL RESOURCE MATCHING HOTFIX
+- Fixed 35-yard candidate window, independent of the requested native interaction
+  range. A single exact-ID candidate inside this window is an estimated match,
+  not a measured live position. Multiple candidates inside remain unverified.
+  An object beyond the window could still be the one detected by the client;
+  the window is an experimental assumption, not proof of identity or distance.
+- /ac resources now reports requested client range and the second-nearest
+  same-ID spawn distance in addition to existing diagnostics. These are database
+  distances, not live range measurements. No native CVars are written.
+- No Collection, faction, UI layout, or SavedVariables changes.
+
+
+1.0.4 — RESOURCE TRACKING UPDATE
+- Herbalism and mining tracking are now officially included, with optional
+  QuestieDB (contract 4) required for those categories only. Both remain off
+  by default; the menu and settings explicitly label them (QuestieDB).
+- Fixed 20-yard candidate radius, independent of requested interaction range.
+  Unique exact-ID matches are estimated locations; ambiguous matches remain
+  unverified. This radius is a heuristic, not a measured client limit.
+- Gold last-seen icons remember estimated matches for up to 60 seconds after
+  the last live detection. The label and tooltip show elapsed seconds.
+  Memory is session-local, cleared on map changes or disabling tracking,
+  and never implies a node is still present. Expired markers return to faded
+  possible locations. Matched-only mode remains strictly current matches.
+- Resource range remains 25–300 yd (default 150); live detection is limited
+  by readable soft-interaction data. No interaction CVars or minimap settings
+  are modified. /ac resources remains available for troubleshooting.
+- Existing saved settings and Azerim Collection embed kit are preserved.

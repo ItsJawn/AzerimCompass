@@ -1,4 +1,6 @@
-local ADDON = ...
+local ADDON, private = ...
+local resources = private and private.Resources
+local resourceTimer=0
 local defaults = {width=560, scale=1, opacity=.8, fov=180, range=2500, smooth=true, zone=true, names=true, degrees=false, hideCombat=false, locked=true, enabled=true, edges=true, x=0, y=-60, quests=true, turnins=true, available=true, waypoint=true, poi=true, taxi=true, party=false, corpse=true, custom=true}
 local categories = {{'quests','Quest objectives'},{'turnins','Quest turn-ins'},{'available','Available quests (native pins)'},{'waypoint','World map waypoint'},{'poi','Points of interest'},{'taxi','Flight masters'},{'party','Party members'},{'corpse','Corpse location'},{'custom','Custom waypoint'}}
 local kinds = {quests={'objective',1,.80,.32,3},turnins={'turnin',1,.85,.35,2},available={'available',.95,.9,.55,6},waypoint={'diamond',.52,.83,1,1},poi={'landmark',.86,.85,.79,7},taxi={'flight',.61,.87,.63,8},party={'party',.55,.85,1,5},corpse={'corpse',1,.55,.55,0},custom={'diamond',.75,.65,1,1}}
@@ -24,6 +26,10 @@ for _,c in ipairs(landmarkKinds) do
 end
 defaults.edgeDetails=true; defaults.arrivalPulse=true; defaults.focusMode=false; defaults.distanceFade=false
 defaults.cardinals=true; defaults.clickThrough=false
+local resourceKinds={herbs=true,ores=true}
+defaults.herbs=false; defaults.ores=false; defaults.resourceConfirmed=false; defaults.resourceRange=150
+categories[#categories+1]={'herbs','Herbalism nodes (QuestieDB)'}; categories[#categories+1]={'ores','Mining nodes (QuestieDB)'}
+kinds.herbs={'herb',.64,1,.61,12}; kinds.ores={'ore',1,.86,.65,12}
 local colorDefaults={barTint={1,1,1}, directionColor={.95,.93,.87}, trackedColor={1,.43,.09}, questColor={.10,.50,1}, arrivalColor={1,.57,.13}}
 local DB, frame, menu, panel, category, heading, refreshSettings
 local dirty=true
@@ -138,6 +144,20 @@ local function refreshNative()
 end
 local function tracking(k)
     return DB[k]
+end
+-- MapTaxiNode.faction uses Enum.FlightPathFaction (0 neutral, 1 Horde, 2 Alliance).
+-- Only known friendly/neutral pins are accepted; missing/restricted data is not guessed.
+local taxiUnknown, taxiOpposing = 0, 0
+local function taxiAllowed(value, faction)
+    if not num(value) then return false, 'unknown' end
+    local e=Enum and Enum.FlightPathFaction
+    local neutral=e and num(e.Neutral) and e.Neutral or 0
+    local horde=e and num(e.Horde) and e.Horde or 1
+    local alliance=e and num(e.Alliance) and e.Alliance or 2
+    if value==neutral then return true end
+    if value==horde then return faction=='Horde', faction=='Alliance' and 'opposing' or 'unknown' end
+    if value==alliance then return faction=='Alliance', faction=='Horde' and 'opposing' or 'unknown' end
+    return false, 'unknown'
 end
 -- Optional QuestieDB provider. Index once, in small batches, never scan all NPCs per render.
 local serviceIndex, providerJob, providerStatus = {}, nil, 'QuestieDB not installed'
@@ -336,9 +356,19 @@ local function rebuild()
             end
         end
     end
+    taxiUnknown,taxiOpposing=0,0
+    local opposingTaxi={}
     if tracking('taxi') then
+        local faction=call(UnitFactionGroup,'player')
         for _,p in ipairs(list(api(C_TaxiMap,'GetTaxiNodesForMap',id))) do
-            if clean(p) and type(p)=='table' then addVector(static,'taxi',p.name,p.position) end
+            if clean(p) and type(p)=='table' then
+                local allowed,reason=taxiAllowed(p.faction,faction)
+                if allowed then addVector(static,'taxi',p.name,p.position)
+                elseif reason=='opposing' then
+                    taxiOpposing=taxiOpposing+1
+                    local x,y=xy(p.position); if x and y then opposingTaxi[#opposingTaxi+1]={x=x,y=y} end
+                else taxiUnknown=taxiUnknown+1 end
+            end
         end
     end
     if DB.waypoint then
@@ -355,7 +385,10 @@ local function rebuild()
     for _,p in ipairs(serviceIndex[id] or {}) do
         if tracking(p.kind) then
             local duplicate=false
-            if p.kind=='taxi' then for _,old in ipairs(static) do if old.kind=='taxi' and math.abs(old.x-p.x)<.005 and math.abs(old.y-p.y)<.005 then duplicate=true; break end end end
+            if p.kind=='taxi' then
+                for _,old in ipairs(static) do if old.kind=='taxi' and math.abs(old.x-p.x)<.005 and math.abs(old.y-p.y)<.005 then duplicate=true; break end end
+                if not duplicate then for _,old in ipairs(opposingTaxi) do if math.abs(old.x-p.x)<.005 and math.abs(old.y-p.y)<.005 then duplicate=true; break end end end
+            end
             if not duplicate then add(static,p.kind,p.name,p.x,p.y) end
         end
     end
@@ -525,7 +558,7 @@ local function makeFrame()
         m:SetScript('OnEnter',function(self)
             if DB.clickThrough or not self.data then return end
             GameTooltip:SetOwner(self,'ANCHOR_BOTTOM'); GameTooltip:SetText(self.data.name)
-            GameTooltip:AddLine(string.format('%d yd',math.floor(self.data.distance+.5)),.8,.8,.8); if serviceByKind[self.data.kind] then GameTooltip:AddLine('Known service location (QuestieDB)',.72,.72,.72) end; if canPin(self.data) then GameTooltip:AddLine('Shift + left click: set compass destination',.85,.76,.53) end; GameTooltip:Show()
+            GameTooltip:AddLine(string.format('%d yd',math.floor(self.data.distance+.5)),.8,.8,.8); if serviceByKind[self.data.kind] then GameTooltip:AddLine('Known service location (QuestieDB)',.72,.72,.72) end; if resourceKinds[self.data.kind] then GameTooltip:AddLine(self.data.resourceMatch and 'Live object matched to a known spawn (estimated)' or (self.data.resourceAge and ('Last seen %ds ago - current presence unverified'):format(self.data.resourceAge) or 'Possible spawn - presence unverified'),.72,.72,.72) end; if canPin(self.data) then GameTooltip:AddLine('Shift + left click: set compass destination',.85,.76,.53) end; GameTooltip:Show()
         end)
         m:SetScript('OnLeave',function() GameTooltip:Hide() end)
         m:SetScript('OnMouseUp',function(self,button)
@@ -627,18 +660,18 @@ local function renderMarkers(half,radius,elapsed)
     local best,bestScore
     local edgeLeft,edgeRight,hasTracked
     if not preview and px and py and num(mapW) and num(mapH) and mapW>0 and mapH>0 then
-        for sourceIndex=1,2 do
-            local source=sourceIndex==1 and static or dynamic
+        for sourceIndex=1,3 do
+            local source=sourceIndex==1 and static or (sourceIndex==2 and dynamic or (resources and resources.Pins() or {}))
             for _,p in ipairs(source) do
                 local dx,dy=(p.x-px)*mapW,(p.y-py)*mapH
                 local dist=math.sqrt(dx*dx+dy*dy); p.distance=dist
                 if p.questID and p.questID==trackedQuestID and p.focus then hasTracked=true end
-                if (dist<=DB.range and (not serviceByKind[p.kind] or dist<=DB.serviceRange)) or p.focus then
+                if ((not resourceKinds[p.kind] or (p.map==mapID and DB[p.kind] and dist<=DB.resourceRange and (not DB.resourceConfirmed or p.resourceMatch))) and dist<=DB.range and (not serviceByKind[p.kind] or dist<=DB.serviceRange)) or p.focus then
                     local delta=dist<2 and 0 or wrap(bearing(dx,dy)-heading)
                     local edge=math.abs(delta)>=half
                     if not edge or (DB.edges and p.focus) then
                         p.delta=delta; p.edge=edge; p.drawX=clamp(delta/half,-1,1)*radius
-                        p.score=(p.focus and -10 or kinds[p.kind][5])*10000+dist
+                        p.score=(p.focus and -10 or (p.resourceMatch and 4 or (p.resourceAge and 10 or kinds[p.kind][5])))*10000+dist
                         candidates[#candidates+1]=p
                         if edge and p.focus then
                             local priority=(p.questID==trackedQuestID and p.questID~=nil) and -1000000+dist or p.score
@@ -646,7 +679,7 @@ local function renderMarkers(half,radius,elapsed)
                             if delta<0 then if not edgeLeft or priority<edgeLeft.edgePriority then edgeLeft=p end
                             else if not edgeRight or priority<edgeRight.edgePriority then edgeRight=p end end
                         end
-                        local score=math.abs(delta)+(p.focus and -.06 or 0)
+                        local score=math.abs(delta)+(p.focus and -.06 or 0)+(resourceKinds[p.kind] and (p.resourceMatch and 0 or (p.resourceAge and .04 or .08)) or 0)
                         if not edge and math.abs(delta)<math.rad(12) and (not bestScore or score<bestScore) then best,bestScore=p,score end
                     end
                 end
@@ -673,7 +706,7 @@ local function renderMarkers(half,radius,elapsed)
             used=used+1
             local m=markers[used]; local k=kinds[p.kind]; m.data=p
             local activeQuest=p.focus and p.questID and (p.kind=='quests' or p.kind=='turnins')
-            local base=activeQuest and 1.23 or 1
+            local base=activeQuest and 1.23 or (p.resourceMatch and 1.18 or 1)
             local goal=base+((p==best) and DB.iconEnlarge*(activeQuest and 1.05 or 1) or 0)
             local scale=markerScales[p.key] or base
             scale=scale+(goal-scale)*ease; nextScales[p.key]=scale
@@ -687,15 +720,16 @@ local function renderMarkers(half,radius,elapsed)
                 m:SetPoint('CENTER',frame,'BOTTOM',p.drawX,11)
             end
             m:SetSize(size,size)
-            local service=serviceByKind[p.kind]; local icon=path..(p.edge and (p.delta<0 and 'left' or 'right') or k[1]); if not p.edge and service then icon=nativeIcons[p.kind] or ('Interface\\Minimap\\Tracking\\'..service[4]) elseif not p.edge and p.kind=='taxi' then icon=nativeIcons.taxi or 'Interface\\Minimap\\Tracking\\FlightMaster' end; 
+            local service=serviceByKind[p.kind]; local icon=path..(p.edge and (p.delta<0 and 'left' or 'right') or (p.resourceAge and resourceKinds[p.kind] and (k[1]..'Recent') or k[1])); if not p.edge and service then icon=nativeIcons[p.kind] or ('Interface\\Minimap\\Tracking\\'..service[4]) elseif not p.edge and p.kind=='taxi' then icon=nativeIcons.taxi or 'Interface\\Minimap\\Tracking\\FlightMaster' end; 
             if m.lastIcon~=icon then m.icon:SetTexture(icon); m.lastIcon=icon end
-            local r,g,b=k[2],k[3],k[4]; if activeQuest then r,g,b=color('trackedColor') end
+            local r,g,b=k[2],k[3],k[4]; if activeQuest then r,g,b=color('trackedColor') elseif p.resourceAge and resourceKinds[p.kind] then r,g,b=1,1,1 end
             if m.lastR~=r or m.lastG~=g or m.lastB~=b then m.icon:SetVertexColor(r,g,b); m.lastR,m.lastG,m.lastB=r,g,b end
             local alpha=p.edge and .9 or math.max(.15,edgeAlpha(p.delta,half))
             if DB.distanceFade and not p.focus and p~=best then
-                local range=serviceByKind[p.kind] and math.min(DB.range,DB.serviceRange) or DB.range
+                local range=resourceKinds[p.kind] and math.min(DB.range,DB.resourceRange) or (serviceByKind[p.kind] and math.min(DB.range,DB.serviceRange) or DB.range)
                 alpha=alpha*(1-.65*clamp(p.distance/math.max(1,range),0,1))
             end
+            if resourceKinds[p.kind] and not p.resourceMatch then alpha=alpha*(p.resourceAge and .85 or .38) end
             if DB.focusMode and hasTracked and not activeQuest then alpha=alpha*(p==best and .75 or .35) end
             local edgeLabel=DB.edgeDetails and (p==edgeLeft or p==edgeRight)
             if edgeLabel then
@@ -708,7 +742,7 @@ local function renderMarkers(half,radius,elapsed)
     end
     for i=used+1,#markers do markers[i]:Hide(); markers[i].data=nil end
     markerScales,nextScales=nextScales,markerScales
-    frame.detail:SetText(preview and 'Preview only — north fixed' or (arrivalPulse>0 and arrivalName and ('|cffffd27aArrived:|r '..arrivalName) or (best and string.format('%s  |cffaaa9a4· %d yd|r',best.name,math.floor(best.distance+.5)) or '')))
+    frame.detail:SetText(preview and 'Preview only — north fixed' or (arrivalPulse>0 and arrivalName and ('|cffffd27aArrived:|r '..arrivalName) or (best and string.format('%s  |cffaaa9a4· %d yd|r',best.name..(resourceKinds[best.kind] and (best.resourceMatch and " |cff8de58c[Matched]|r" or (best.resourceAge and (" |cffdfbd60[Last seen %ds]|r"):format(best.resourceAge) or " |cff999999[Possible]|r")) or ""),math.floor(best.distance+.5)) or '')))
 end
 local function change(key,value)
     DB[key]=value; apply(); if refreshSettings then guarded('Settings refresh',refreshSettings) end
@@ -737,10 +771,11 @@ local function button(parent,text,w,h,fn)
     local b=CreateFrame('Button',nil,parent,'UIPanelButtonTemplate'); b:SetSize(w,h); b:SetText(text); b:SetScript('OnClick',fn); return b
 end
 local tips={
+ herbs='Show known herb spawn locations from optional QuestieDB.',ores='Show known mining spawn locations from optional QuestieDB.',resourceConfirmed='Hide possible and last-seen spawns; show only a unique estimated match to the currently detected interaction object.',resourceRange='Maximum resource marker distance. Also limited by the overall tracking distance.',
  enabled='Show or hide the compass. /ac always opens settings.',locked='Prevent dragging the compass. Icons and menus still work.',smooth='Ease direction changes instead of snapping instantly.',hideCombat='Hide the compass during combat.',zone='Show your current subzone or zone below the compass.',names='Show the name and distance of the marker you are facing.',degrees='Show your heading in degrees from north.',edges='Keep focused destinations visible when outside the field of view.',snapCenter='Keep the compass horizontally centered while allowing vertical movement.',questGlow='Illuminate the compass inside the actively tracked quest objective area.',cardinals='Show N, NE, E, SE, S, SW, W and NW. Tick marks and icons remain available.',clickThrough='Allow mouse input to pass through the compass and all its markers. Use /ac to restore interaction.',
  edgeDetails='Show distance and a gentle pulse on the most important destination at either edge.',arrivalPulse='Pulse when approaching a pinned destination or tracked quest turn-in.',focusMode='Dim other markers while a tracked quest is on the current map.',distanceFade='Gradually dim distant non-focused markers.',
  width='Horizontal width of the compass before UI scaling.',scale='Scale the entire compass, including text and icons.',iconSize='Scale all marker icons relative to the chosen appearance.',iconEnlarge='Extra marker size when facing it. Zero disables the extra enlargement.',opacity='Opacity of the compass artwork, not the marker icons.',textScale='Scale compass direction letters, names, zone text and edge distances.',glowStrength='Adjust the intensity of quest-area and arrival illumination.',fov='Angular field of view across the compass.',range='Maximum ordinary marker distance. Focused destinations can remain visible farther away.',serviceRange='Maximum range for nearby service markers, also limited by tracking distance.',
- quests='Show quest objective pins exposed by the game.',turnins='Show quest turn-in locations.',available='Show available quest pins exposed by the game.',waypoint='Display the existing native map waypoint; does not change it.',poi='Show generic points of interest from native map data.',taxi='Show known flight master locations.',party='Show party members when map coordinates are available.',corpse='Show your corpse location when available.',custom='Show the addon-only custom destination. Shift-click a fixed marker or use /ac way.',lowQuests='Include available quest pins identified as trivial.',settlement='Show settlement locations exposed by native map data.',cave='Show cave and mine locations exposed by native map data.',tower='Show tower and fort locations exposed by native map data.',entrance='Show native dungeon and other instance entrances.',raidEntrance='Show native raid entrances when their type is available.',
+ quests='Show quest objective pins exposed by the game.',turnins='Show quest turn-in locations.',available='Show available quest pins exposed by the game.',waypoint='Display the existing native map waypoint; does not change it.',poi='Show generic points of interest from native map data.',taxi='Show friendly and neutral flight masters, including undiscovered routes.',party='Show party members when map coordinates are available.',corpse='Show your corpse location when available.',custom='Show the addon-only custom destination. Shift-click a fixed marker or use /ac way.',lowQuests='Include available quest pins identified as trivial.',settlement='Show settlement locations exposed by native map data.',cave='Show cave and mine locations exposed by native map data.',tower='Show tower and fort locations exposed by native map data.',entrance='Show native dungeon and other instance entrances.',raidEntrance='Show native raid entrances when their type is available.',
  barTint='Tint the artwork of all three appearances. White preserves the original artwork.',directionColor='Color of the cardinal and intercardinal letters.',trackedColor='Color of the actively tracked quest icon.',questColor='Base color of the quest objective-area glow.',arrivalColor='Base color of the destination arrival pulse.'}
 for _,c in ipairs(services) do tips[c[1]]='Show known '..c[2]..' locations when optional QuestieDB data is available.' end
 local function tip(widget,title,description)
@@ -828,9 +863,9 @@ end
 local function makeSettings()
     panel=CreateFrame('Frame'); panel.name='Azerim - Compass'
     local scroll=CreateFrame('ScrollFrame',nil,panel,'UIPanelScrollFrameTemplate'); scroll:SetPoint('TOPLEFT',8,-8); scroll:SetPoint('BOTTOMRIGHT',-28,8)
-    local content=CreateFrame('Frame',nil,scroll); content:SetSize(510,1795); scroll:SetScrollChild(content)
+    local content=CreateFrame('Frame',nil,scroll); content:SetSize(510,2040); scroll:SetScrollChild(content)
     local title=label(content,'Azerim - Compass',22,'TOPLEFT',content,'TOPLEFT',16,-12); title:SetTextColor(.94,.80,.52)
-    label(content,'Skyrim-inspired navigation for WoW: Forever  |  v1.0.0',12,'TOPLEFT',content,'TOPLEFT',16,-41)
+    label(content,'Skyrim-inspired navigation for WoW: Forever  |  v1.0.4',12,'TOPLEFT',content,'TOPLEFT',16,-41)
     local controls,sliders,swatches={},{},{}
     local function addCheck(text,key,x,y) controls[#controls+1]=check(content,text,key,x,y) end
     local function section(text,y)
@@ -860,7 +895,7 @@ local function makeSettings()
             if key=='textScale' then updateHudFonts()
             elseif key~='iconSize' and key~='iconEnlarge' and key~='glowStrength' then
                 local wasDirty=dirty; apply()
-                if key~='range' and key~='serviceRange' then dirty=wasDirty end
+                if key~='range' and key~='serviceRange' and key~='resourceRange' then dirty=wasDirty end
             end
         end
         s:SetScript('OnValueChanged',function(_,v) if not panel.syncing then update(v) end end)
@@ -898,14 +933,20 @@ local function makeSettings()
     addCheck('Focus mode','focusMode',16,-1089); addCheck('Distance-based fading','distanceFade',260,-1089)
     section('TRACKING CATEGORIES',-1133)
     for i,c in ipairs(categories) do local col=(i-1)%2; local row=math.floor((i-1)/2); addCheck(c[2],c[1],16+244*col,-1161-row*29) end
-    local note=label(content,'Service pins require optional QuestieDB (contract 4+).\nKnown locations, not live minimap dots.\nLandmarks and entrances depend on native map data.\nCompass tracking is independent of your minimap settings.',12,'TOPLEFT',content,'TOPLEFT',16,-1524); note:SetJustifyH('LEFT'); note:SetTextColor(.69,.69,.69)
-    local providerLabel=label(content,'',11,'TOPLEFT',content,'TOPLEFT',16,-1602); providerLabel:SetTextColor(.83,.76,.57)
-    local reset=button(content,'Reset position',140,26,resetPosition); reset:SetPoint('TOPLEFT',16,-1643); tip(reset,'Reset position','Move the compass to its original position without changing other settings.')
+    local note=label(content,'Service pins require optional QuestieDB (contract 4+).\nKnown locations, not live minimap dots.\nLandmarks and entrances depend on native map data.\nCompass tracking is independent of your minimap settings.',12,'TOPLEFT',content,'TOPLEFT',16,-1554); note:SetJustifyH('LEFT'); note:SetTextColor(.69,.69,.69)
+    local providerLabel=label(content,'',11,'TOPLEFT',content,'TOPLEFT',16,-1632); providerLabel:SetTextColor(.83,.76,.57)
+    section('RESOURCE TRACKING (QUESTIEDB)',-1670)
+    addCheck('Only show matched resources','resourceConfirmed',16,-1698)
+    slider('Resource tracking distance','resourceRange',25,300,25,-1735,function(v) return ('%d yd'):format(v) end)
+    local resourceNote=label(content,'Faded = possible spawn. Bright = estimated live match.\nGold = last seen within 60s; current presence unknown.\nRequires QuestieDB. Diagnostics: /ac resources',11,'TOPLEFT',content,'TOPLEFT',16,-1790); resourceNote:SetJustifyH('LEFT'); resourceNote:SetTextColor(.69,.69,.69)
+    local resourceLabel=label(content,'',11,'TOPLEFT',content,'TOPLEFT',16,-1842); resourceLabel:SetTextColor(.83,.76,.57)
+    local reset=button(content,'Reset position',140,26,resetPosition); reset:SetPoint('TOPLEFT',16,-1870); tip(reset,'Reset position','Move the compass to its original position without changing other settings.')
     local unlock=button(content,'Reset all settings',150,26,function() for k,v in pairs(defaults) do DB[k]=v end; validateColors(true); DB.customPoint=nil; arrivalStates={}; arrivalPulse=0; arrivalName=nil; apply(); refreshSettings() end); unlock:SetPoint('LEFT',reset,'RIGHT',10,0); tip(unlock,'Reset all settings','Restore all addon defaults, including colors and the current custom destination.')
-    label(content,'Right-click for tracking options. Shift-click a fixed marker to pin it.\n/ac opens settings, even in click-through mode. /ac clear removes the pin.',11,'TOPLEFT',content,'TOPLEFT',16,-1685)
+    label(content,'Right-click for tracking options. Shift-click a fixed marker to pin it.\n/ac opens settings, even in click-through mode. /ac clear removes the pin.',11,'TOPLEFT',content,'TOPLEFT',16,-1912)
     refreshSettings=function()
         panel.syncing=true
         providerLabel:SetText(providerStatus)
+        resourceLabel:SetText(resources and resources.Status() or "Resource module unavailable")
         for _,b in ipairs(controls) do b:SetChecked(DB[b.key]) end
         for _,s in ipairs(sliders) do s.widget:SetValue(DB[s.key]); s.value:SetText(s.format(DB[s.key])) end
         for _,refresh in ipairs(swatches) do refresh() end
@@ -940,8 +981,15 @@ local function slash(msg)
         if style=='classic' or style=='minimal' or style=='minimal2' then setAppearance(style) else printAC('Usage: /ac style classic|minimal|minimal2') end
     elseif cmd=='preview' then
         preview=not preview; heading=nil; printAC(preview and 'Preview ON: fixed north, no tracking.' or 'Preview OFF: live facing.'); if preview then frame.detail:Show() else frame.detail:SetShown(DB.names) end
+    elseif cmd=='resources' then
+        if resources then
+            guarded('Resource diagnostic map',refreshMap)
+            guarded('Resource sample',resources.Sample,DB,mapID,px,py,mapW,mapH)
+            printAC(resources.Status()); printAC(resources.Debug())
+            printAC('Herbs='..tostring(DB.herbs)..' | Ore='..tostring(DB.ores)..' | Matched only='..tostring(DB.resourceConfirmed)..' | Range='..DB.resourceRange)
+        else printAC('Resource module unavailable') end
     elseif cmd=='debug' then
-        printAC('v1.0.0 | HUD: '..tostring(ready)..' | Menu: '..tostring(menu and type(menu.ToggleMenu)=='function' or false)..' | Settings: '..tostring(refreshSettings~=nil)..' | Last facing: '..lastFacing)
+        printAC('v1.0.4 | HUD: '..tostring(ready)..' | Menu: '..tostring(menu and type(menu.ToggleMenu)=='function' or false)..' | Settings: '..tostring(refreshSettings~=nil)..' | Last facing: '..lastFacing)
         guarded('Native icon lookup',refreshNative); guarded('Map position',refreshMap); guarded('Map pins',rebuild); printAC(providerStatus); printAC('Style: '..tostring(getStyle())..' | Center snap: '..tostring(DB.snapCenter)..' | Text size: '..tostring(DB.textScale)..' | Glow: '..tostring(DB.glowStrength))
         for _,stage in ipairs(issueOrder) do printAC(stage..': '..issues[stage]) end
         if #issueOrder==0 then printAC('No caught errors.') end
@@ -951,7 +999,10 @@ local function slash(msg)
         local f=call(GetPlayerFacing); printAC('Map: '..tostring(mapID)..' | Facing: '..(num(f) and ('%.2f'):format(f) or 'unavailable')..' | Pins: '..#static)
         if px and py then printAC(('Position: %.2f, %.2f'):format(px*100,py*100)) end
         for _,c in ipairs(categories) do printAC(c[2]..': '..(counts[c[1]] or 0)) end
-    else printAC('/ac settings | lock | center | toggle | reset | way X Y [name] | clear | minimal | minimal2 | style classic|minimal|minimal2 | preview | debug') end
+        printAC('Flight masters filtered: opposing='..taxiOpposing..' | unknown faction='..taxiUnknown)
+        if resources then printAC(resources.Status()); printAC(resources.Debug()) end
+        local h=_G.AzerimCollection; printAC('Collection: '..(type(h)=='table' and tostring(h.revision or '?') or 'unavailable'))
+    else printAC('/ac settings | lock | center | toggle | reset | way X Y [name] | clear | minimal | minimal2 | style classic|minimal|minimal2 | preview | resources | debug') end
 end
 local driver=CreateFrame('Frame'); driver:RegisterEvent('ADDON_LOADED')
 local mapTimer,posTimer,partyTimer,scanTimer,drawTimer,drawElapsed=0,0,0,0,0,0
@@ -960,7 +1011,8 @@ local MAP_INTERVAL,POSITION_INTERVAL,PARTY_INTERVAL,DRAW_INTERVAL=.15,1/60,.05,1
 local function onUpdate(_,elapsed)
     if not ready then return end
     if providerJob or not providerStarted then guarded('Service index',stepProvider,elapsed) end
-    if not frame:IsShown() then return end
+    if not frame:IsShown() then if resources then resources.Clear() end; return end
+    if resources and (DB.herbs or DB.ores) then guarded('Resource index',resources.Step,elapsed,DB) end
     mapTimer=mapTimer+elapsed; posTimer=posTimer+elapsed; partyTimer=partyTimer+elapsed
     scanTimer=scanTimer+elapsed; drawTimer=drawTimer+elapsed; drawElapsed=drawElapsed+elapsed
     -- Resolve map and zone at the old rate. Sample player position up to 60 Hz.
@@ -984,6 +1036,13 @@ local function onUpdate(_,elapsed)
         scanTimer=0; dirty=false
         guarded('Map pins',rebuild)
     end
+    if resources then
+        resourceTimer=resourceTimer+elapsed
+        if resourceTimer>=.2 then
+            resourceTimer=resourceTimer%.2
+            if not guarded('Resource sample',resources.Sample,DB,mapID,px,py,mapW,mapH) then resources.Clear() end
+        end
+    end
     -- Render after position sampling; actual elapsed time controls rotation smoothing.
     if drawTimer>=DRAW_INTERVAL then
         local dt=drawElapsed; drawElapsed=0; drawTimer=drawTimer%DRAW_INTERVAL
@@ -994,7 +1053,7 @@ local function onUpdate(_,elapsed)
         if drawn and half then guarded('Marker draw',renderMarkers,half,radius,dt) end
     end
 end
-local events={'PLAYER_INSIDE_QUEST_BLOB_STATE_CHANGED','PLAYER_ENTERING_WORLD','MINIMAP_UPDATE_TRACKING','ZONE_CHANGED','ZONE_CHANGED_INDOORS','ZONE_CHANGED_NEW_AREA','QUEST_LOG_UPDATE','QUEST_WATCH_LIST_CHANGED','QUEST_POI_UPDATE','SUPER_TRACKING_CHANGED','USER_WAYPOINT_UPDATED','AREA_POIS_UPDATED','TAXIMAP_OPENED','GROUP_ROSTER_UPDATE','PLAYER_DEAD','PLAYER_ALIVE','PLAYER_UNGHOST','PLAYER_REGEN_DISABLED','PLAYER_REGEN_ENABLED'}
+local events={'PLAYER_INSIDE_QUEST_BLOB_STATE_CHANGED','PLAYER_ENTERING_WORLD','MINIMAP_UPDATE_TRACKING','ZONE_CHANGED','ZONE_CHANGED_INDOORS','ZONE_CHANGED_NEW_AREA','QUEST_LOG_UPDATE','QUEST_WATCH_LIST_CHANGED','QUEST_POI_UPDATE','SUPER_TRACKING_CHANGED','USER_WAYPOINT_UPDATED','AREA_POIS_UPDATED','TAXIMAP_OPENED','TAXI_NODE_STATUS_CHANGED','GROUP_ROSTER_UPDATE','PLAYER_DEAD','PLAYER_ALIVE','PLAYER_UNGHOST','PLAYER_REGEN_DISABLED','PLAYER_REGEN_ENABLED'}
 driver:SetScript('OnEvent',function(self,event,arg,arg2)
     if event=='ADDON_LOADED' then
         if arg~=ADDON then return end
@@ -1003,9 +1062,9 @@ driver:SetScript('OnEvent',function(self,event,arg,arg2)
         if DB.poi==false then for _,c in ipairs(landmarkKinds) do if DB[c[1]]==nil then DB[c[1]]=false end end end
         for k,v in pairs(defaults) do if type(DB[k])~=type(v) then DB[k]=v end end
         DB.minimal = (DB.style=='minimal'); validateColors(false)
-        for _,b in ipairs({{'width',320,900},{'scale',.6,1.5},{'opacity',0,1},{'fov',90,240},{'range',100,10000},{'serviceRange',50,1500},{'iconSize',.5,2},{'iconEnlarge',0,1},{'textScale',.8,1.5},{'glowStrength',.25,1.5}}) do local k=b[1]; DB[k]=num(DB[k]) and clamp(DB[k],b[2],b[3]) or defaults[k] end
+        for _,b in ipairs({{'width',320,900},{'scale',.6,1.5},{'opacity',0,1},{'fov',90,240},{'range',100,10000},{'serviceRange',50,1500},{'iconSize',.5,2},{'iconEnlarge',0,1},{'textScale',.8,1.5},{'glowStrength',.25,1.5},{'resourceRange',25,300}}) do local k=b[1]; DB[k]=num(DB[k]) and clamp(DB[k],b[2],b[3]) or defaults[k] end
         if not num(DB.x) then DB.x=0 end; if not num(DB.y) then DB.y=-60 end
-        SLASH_AZEROTHCOMPASS1='/ac'; SLASH_AZEROTHCOMPASS2='/azerothcompass'; SLASH_AZEROTHCOMPASS3='/azerim'; SlashCmdList.AZEROTHCOMPASS=slash
+        SLASH_AZEROTHCOMPASS1='/ac'; SLASH_AZEROTHCOMPASS2='/azerothcompass'; SlashCmdList.AZEROTHCOMPASS=slash
         self:UnregisterEvent('ADDON_LOADED'); for _,e in ipairs(events) do pcall(self.RegisterEvent,self,e) end
         guarded('Native icon lookup',refreshNative)
         ready=guarded('HUD setup',makeFrame)
@@ -1016,6 +1075,25 @@ driver:SetScript('OnEvent',function(self,event,arg,arg2)
         end
         if not guarded('Context menu setup',makeMenu) then if menu then menu:Hide() end; menu=nil end
         guarded('Settings setup',makeSettings)
+        if type(private)=='table' and type(private.RegisterCollection)=='function' then
+            guarded('Collection registration',private.RegisterCollection,{
+                isEnabled=function() return DB and DB.enabled==true end,
+                setEnabled=function(value)
+                    if type(value)~='boolean' or not DB or not ready or call(InCombatLockdown) then return false end
+                    change('enabled',value); return true
+                end,
+                status=function()
+                    if not ready then return 'HUD unavailable | /ac debug for details' end
+                    if not DB.enabled then return 'Compass disabled' end
+                    if DB.hideCombat and call(InCombatLockdown) then return 'Compass hidden in combat' end
+                    return 'Compass enabled | '..(appearanceNames[getStyle()] or 'Classic')
+                end,
+                openSettings=function()
+                    if call(InCombatLockdown) or not (category or (panel and InterfaceOptionsFrame_OpenToCategory)) then return false end
+                    openSettings(); return true
+                end,
+            })
+        end
     elseif event=='PLAYER_INSIDE_QUEST_BLOB_STATE_CHANGED' then
         if ready and num(arg) and clean(arg2) then guarded('Quest blob event',refreshBlob,arg,arg2) end
     else

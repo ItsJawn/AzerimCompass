@@ -1,0 +1,58 @@
+AZERIM COLLECTION | Embedded API major 1, revision 4
+
+Copy the entire Collection/ folder into each addon. In every supported .toc, load
+Collection\Core.lua then Collection\UI.lua then Collection\Launcher.lua before the module's registration adapter.
+Remove any previous AzerimHome.lua entry. Assets are resolved relative to the owning addon.
+No dependency, extra addon folder, shared SavedVariables or automatic loading of other addons.
+The first host wins for the session; later copies leave it untouched. If an older API-major-1
+host loads first, its older UI remains until reload with updated copies. Keep all embedded
+copies on the same revision for a consistent experience.
+
+For window layout persistence, append <ActualAddonFolderName>CollectionDB to the existing
+## SavedVariables: line in every .toc. Example: AzerimMinimapCollectionDB.
+Do not replace existing SavedVariables. Layout belongs to the first loaded host, so if the
+host changes, its own previously saved layout is used. This avoids shared-SavedVariables
+collisions; module preferences and calibration are never stored by Collection.
+Do not introduce incompatible changes to API major 1; new modules must feature-detect methods.
+Registration is idempotent by ID (first entry wins). Keep IDs globally unique within Azerim.
+
+Example (callbacks must be implemented by the registering addon):
+local H = _G.AzerimCollection
+if type(H) == "table" and H.api == 1 and type(H.RegisterModule) == "function" then
+ H.RegisterModule({id="compass",name="Compass",version="1.1.0",
+  description="Skyrim-inspired navigation.",
+  isEnabled=GetCompassEnabled, setEnabled=SetCompassEnabled,
+  status=GetCompassStatus, openSettings=OpenCompassSettings,
+  quickLabel="Optional action", quickAction=CompassAction})
+end
+
+Only id/name/openSettings are mandatory. Optional icon is a texture path. isEnabled returns a boolean; setEnabled takes a
+boolean and returns false on refusal. Status is a short string. Optional "Primary | secondary note" separates status and detail into two lines. Keep quickLabel short (about 20 characters). Controls are invoked outside
+combat by the home. Module callbacks must also enforce their own API/combat safeguards.
+The host stores only its window dimensions and position, not module preferences. Modules retain their own SavedVariables.
+A legacy Compass card is generated only when its addon is loaded and no real compass module
+has registered. It is replaced automatically by the real registration.
+
+Optional capabilities: capabilities={position=ReadPosition}.
+H.ReadCapability("minimap","position") returns a fresh snapshot or nil. Each snapshot is
+an estimated position in the Stockades 1024-reference-pixel canvas (not world XYZ):
+{mapID=34,space="Azerim reference pixels",x=...,y=...,age=seconds,kind="estimated-position"}.
+It is not a heading, nor a world coordinate. The provider rejects stale (>0.5 sec) estimates.
+Never treat travel direction as character facing. Never pass secret/restricted values.
+The API makes no extra navigation calls for position consumers, and no consumer is bundled.
+
+H.RegisterPatch({id="compass-minimap",name="Compass + Minimap",
+ description="Short factual description of the implemented link.",status=GetActualLinkStatus})
+Register only when the compatibility adapter actually exists; status must reflect current
+availability, not just whether both addons are loaded. Optional patch rows do not execute actions.
+H.Open(), H.Hide(), H.OpenModule(id), H.Refresh(), H.HasModule(id) are also available.
+No UI refresh polling while home is hidden. Existing module tracking continues independently.
+
+Native AddOn Compartment launcher (revision 4):
+Launcher.lua registers one Azerim Collection entry with the shared gold compass icon.
+It uses the native AddonCompartmentFrame:RegisterAddon API when available.
+Do not add AddonCompartmentFunc TOC entries per module: that would duplicate the launcher.
+The launcher is shared by API-1 hosts, including older compatible hosts loaded first.
+No new SavedVariables or dependencies; no minimap button is created.
+If the native API is unavailable, /azerim continues to work. Third-party drawers
+that do not collect native compartment entries are not supported by this launcher.
