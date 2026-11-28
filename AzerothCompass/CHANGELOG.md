@@ -1,3 +1,13 @@
+# Azerim - Compass v1.2.1 — Typography Customization
+
+- Added seven independent compass text styles with a dedicated settings section.
+- Added a searchable font picker with native and optional LibSharedMedia fonts.
+- Added manual font file path support for private addon fonts.
+- Added per-element size (50–200%), outline, shadow and backdrop opacity.
+- Added live text preview, slider resets, per-style reset and copy-to-all.
+- Preserved theme defaults, text colors and saved settings; missing fonts fall back.
+- No required dependencies or changes to the native minimap.
+
 # Azerim - Compass v1.2.0 — Theme Expansion
 
 - Added eight original game-inspired appearances: Gilded Edge, Frostforged,

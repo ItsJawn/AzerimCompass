@@ -1,5 +1,6 @@
 local ADDON, private = ...
 local resources = private and private.Resources
+local typography = private.Typography
 local resourceTimer=0
 local defaults = {width=560, scale=1, opacity=.8, fov=180, range=2500, smooth=true, zone=true, names=true, degrees=false, hideCombat=false, locked=true, enabled=true, edges=true, x=0, y=-60, quests=true, turnins=true, available=true, waypoint=true, poi=true, taxi=true, party=false, corpse=true, custom=true}
 local categories = {{'quests','Quest objectives'},{'turnins','Quest turn-ins'},{'available','Available quests (native pins)'},{'waypoint','World map waypoint'},{'poi','Points of interest'},{'taxi','Flight masters'},{'party','Party members'},{'corpse','Corpse location'},{'custom','Custom waypoint'}}
@@ -443,20 +444,15 @@ local function font(parent,size,layer)
     if not ok or result==false then f:SetFont('Fonts\\FRIZQT__.TTF',size,'OUTLINE') end
     f:SetTextColor(.91,.90,.85); return f
 end
-local function setFontSize(fs,size)
-    if not fs then return end
-    size=(size or 12)*(DB and DB.textScale or 1)
-    local ok, result=pcall(fs.SetFont,fs,(activeTheme and activeTheme.font) or STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF',size,'OUTLINE')
-    if not ok or result==false then fs:SetFont('Fonts\\FRIZQT__.TTF',size,'OUTLINE') end
-end
 local function updateHudFonts()
     if not frame then return end
-    setFontSize(frame.heading,10)
-    setFontSize(frame.detail,12)
-    setFontSize(frame.zone,10)
-    setFontSize(frame.status,12)
-    if ticks then for _,t in ipairs(ticks) do if t.text then setFontSize(t.text,t.baseSize or 12) end; if t.number then setFontSize(t.number,9) end end end
-    if markers then for _,m in ipairs(markers) do if m.edgeDistance then setFontSize(m.edgeDistance,10) end end end
+    local theme=activeTheme and activeTheme.font
+    typography.Apply(frame.heading,DB,'heading',10,theme)
+    typography.Apply(frame.detail,DB,'detail',12,theme)
+    typography.Apply(frame.zone,DB,'zone',10,theme)
+    typography.Apply(frame.status,DB,'status',12,theme)
+    for _,t in ipairs(ticks) do if t.text then typography.Apply(t.text,DB,'cardinal',t.baseSize or 12,theme) end; if t.number then typography.Apply(t.number,DB,'ruler',9,theme) end end
+    for _,m in ipairs(markers) do if m.edgeDistance then typography.Apply(m.edgeDistance,DB,'distance',10,theme) end end
 end
 local function line(parent,layer,r,g,b,a)
     local t=parent:CreateTexture(nil,layer or 'ARTWORK'); t:SetColorTexture(r,g,b,a); return t
@@ -548,7 +544,7 @@ local function apply()
     frame.pointer:ClearAllPoints(); frame.pointer:SetPoint('BOTTOM',frame,'TOP',0,minimal and -5 or -2)
     frame.heading:ClearAllPoints(); frame.detail:ClearAllPoints(); frame.zone:ClearAllPoints()
     if minimal2 then
-        frame.heading:SetPoint('BOTTOM',frame,'TOP',0,11)
+        frame.heading:SetPoint('BOTTOM',frame,'TOP',0,11+math.max(0,typography.Size(DB,'detail',12)-12))
         frame.detail:SetPoint('BOTTOM',frame,'TOP',0,-1)
         if DB.names then frame.zone:SetPoint('TOP',frame,'BOTTOM',0,-3) else frame.zone:SetPoint('TOP',frame,'BOTTOM',0,-1) end
     else
@@ -565,10 +561,10 @@ local function apply()
         frame.heading:ClearAllPoints(); frame.detail:ClearAllPoints(); frame.zone:ClearAllPoints()
         if theme.above then
             frame.detail:SetPoint('BOTTOM',frame,'TOP',0,1)
-            frame.heading:SetPoint('BOTTOM',frame,'TOP',0,DB.names and (17*DB.textScale+2) or 1)
+            frame.heading:SetPoint('BOTTOM',frame,'TOP',0,DB.names and (typography.Size(DB,'detail',17)+2) or 1)
             frame.zone:SetPoint('TOP',frame,'BOTTOM',0,-15)
         else
-            frame.heading:SetPoint('BOTTOM',frame,'TOP',0,theme.distances and (18*DB.textScale+12) or (theme.pointer and 10 or 2))
+            frame.heading:SetPoint('BOTTOM',frame,'TOP',0,theme.distances and (typography.Size(DB,'distance',18)+12) or (theme.pointer and 10 or 2))
             frame.detail:SetPoint('TOP',frame,'BOTTOM',0,-4)
             if DB.names then frame.zone:SetPoint('TOP',frame.detail,'BOTTOM',0,-3) else frame.zone:SetPoint('TOP',frame,'BOTTOM',0,-4) end
         end
@@ -860,7 +856,7 @@ local function renderMarkers(half,radius,elapsed)
             local showDistance=edgeLabel
             if lastLabelX then
                 local fits=true
-                for _,x in ipairs(lastLabelX) do if math.abs(x-p.drawX)<52*DB.textScale then fits=false; break end end
+                for _,x in ipairs(lastLabelX) do if math.abs(x-p.drawX)<typography.Size(DB,'distance',52) then fits=false; break end end
                 if edgeLabel or (fits and not p.edge and DB.names) then
                     showDistance=true; lastLabelX[#lastLabelX+1]=p.drawX
                     if not edgeLabel then m.edgeDistance:SetText(string.format('%d yd',math.floor(p.distance+.5))) end
@@ -1029,10 +1025,11 @@ end
 local function makeSettings()
     panel=CreateFrame('Frame'); panel.name='Azerim - Compass'
     local scroll=CreateFrame('ScrollFrame',nil,panel,'UIPanelScrollFrameTemplate'); scroll:SetPoint('TOPLEFT',8,-8); scroll:SetPoint('BOTTOMRIGHT',-28,8)
-    local content=CreateFrame('Frame',nil,scroll); content:SetSize(510,2200); scroll:SetScrollChild(content)
+    local content=CreateFrame('Frame',nil,scroll); content:SetSize(510,2580); scroll:SetScrollChild(content)
     local title=label(content,'Azerim - Compass',22,'TOPLEFT',content,'TOPLEFT',16,-12); title:SetTextColor(.94,.80,.52)
-    label(content,'Skyrim-inspired navigation for WoW: Forever  |  v1.2.0',12,'TOPLEFT',content,'TOPLEFT',16,-41)
+    label(content,'Skyrim-inspired navigation for WoW: Forever  |  v1.2.1',12,'TOPLEFT',content,'TOPLEFT',16,-41)
     local controls,sliders,swatches={},{},{}
+    local refreshTypography,closeFontPicker
     local function addCheck(text,key,x,y) controls[#controls+1]=check(content,text,key,x,y) end
     local function section(text,y)
         local t=label(content,text,14,'TOPLEFT',content,'TOPLEFT',16,y); t:SetTextColor(.94,.80,.52)
@@ -1048,6 +1045,7 @@ local function makeSettings()
     addCheck('Show cardinal directions','cardinals',16,-240); addCheck('Click-through mode','clickThrough',260,-240)
     section('APPEARANCE',-282)
     local appearance=button(content,'',250,24,showAppearancePicker); appearance:SetPoint('TOPLEFT',content,'TOPLEFT',16,-310); appearanceButtons[#appearanceButtons+1]=appearance; tip(appearance,'Appearance','Choose any of eleven appearances. All navigation options remain available.')
+    local jump=button(content,'Typography',220,24,function() scroll:SetVerticalScroll(math.min(2120,scroll:GetVerticalScrollRange())) end); jump:SetPoint('TOPLEFT',content,'TOPLEFT',276,-310); tip(jump,'Typography','Customize individual compass fonts, sizes, outlines, shadows and backdrops.')
     local function slider(text,key,min,max,step,y,format)
         local name=label(content,text,12,'TOPLEFT',content,'TOPLEFT',16,y)
         local value=label(content,'',12,'TOPRIGHT',content,'TOPRIGHT',-25,y)
@@ -1058,7 +1056,7 @@ local function makeSettings()
         local entry={widget=s,key=key,value=value,format=format,step=step}; sliders[#sliders+1]=entry
         local function update(v)
             DB[key]=clamp(math.floor(v/step+.5)*step,min,max); value:SetText(format(DB[key]))
-            if key=='textScale' then if activeTheme then apply() else updateHudFonts() end
+            if key=='textScale' then if activeTheme then apply() else updateHudFonts() end; if refreshTypography then refreshTypography() end
             elseif key~='iconSize' and key~='iconEnlarge' and key~='glowStrength' and key~='distanceScaleMin' and key~='distanceScaleMax' then
                 local wasDirty=dirty; apply()
                 if key~='range' and key~='serviceRange' and key~='resourceRange' then dirty=wasDirty end
@@ -1111,8 +1109,12 @@ local function makeSettings()
     local resourceNote=label(content,'Faded = possible spawn. Bright = estimated live match.\nGold = last seen within 60s; current presence unknown.\nRequires QuestieDB. Diagnostics: /ac resources',11,'TOPLEFT',content,'TOPLEFT',16,-1950); resourceNote:SetJustifyH('LEFT'); resourceNote:SetTextColor(.69,.69,.69)
     local resourceLabel=label(content,'',11,'TOPLEFT',content,'TOPLEFT',16,-2002); resourceLabel:SetTextColor(.83,.76,.57)
     local reset=button(content,'Reset position',140,26,resetPosition); reset:SetPoint('TOPLEFT',16,-2030); tip(reset,'Reset position','Move the compass to its original position without changing other settings.')
-    local unlock=button(content,'Reset all settings',150,26,function() for k,v in pairs(defaults) do DB[k]=v end; validateColors(true); DB.customPoint=nil; arrivalStates={}; arrivalPulse=0; arrivalName=nil; apply(); refreshSettings() end); unlock:SetPoint('LEFT',reset,'RIGHT',10,0); tip(unlock,'Reset all settings','Restore all addon defaults, including colors and the current custom destination.')
+    local unlock=button(content,'Reset all settings',150,26,function() for k,v in pairs(defaults) do DB[k]=v end; validateColors(true); typography.Validate(DB,true); DB.customPoint=nil; arrivalStates={}; arrivalPulse=0; arrivalName=nil; apply(); refreshSettings() end); unlock:SetPoint('LEFT',reset,'RIGHT',10,0); tip(unlock,'Reset all settings','Restore all addon defaults, including colors and the current custom destination.')
     label(content,'Right-click for tracking options. Shift-click a fixed marker to pin it.\n/ac opens settings, even in click-through mode. /ac clear removes the pin.',11,'TOPLEFT',content,'TOPLEFT',16,-2072)
+    section('TYPOGRAPHY',-2128)
+    refreshTypography,closeFontPicker=typography.Build(content,DB,function()
+        local wasDirty=dirty; apply(); dirty=wasDirty
+    end,function() return activeTheme and activeTheme.font end)
     refreshSettings=function()
         panel.syncing=true
         providerLabel:SetText(providerStatus)
@@ -1121,9 +1123,10 @@ local function makeSettings()
         for _,s in ipairs(sliders) do s.widget:SetValue(DB[s.key]); s.value:SetText(s.format(DB[s.key])) end
         for _,refresh in ipairs(swatches) do refresh() end
         refreshAppearanceButtons(); refreshDensityButtons()
+        if refreshTypography then refreshTypography() end
         panel.syncing=false
     end
-    panel:SetScript('OnShow',refreshSettings); panel:SetScript('OnHide',function() if appearancePicker then appearancePicker:Hide() end end); refreshSettings()
+    panel:SetScript('OnShow',refreshSettings); panel:SetScript('OnHide',function() if appearancePicker then appearancePicker:Hide() end; if closeFontPicker then closeFontPicker() end end); refreshSettings()
     if Settings and type(Settings.RegisterCanvasLayoutCategory)=='function' and type(Settings.RegisterAddOnCategory)=='function' then
         category=Settings.RegisterCanvasLayoutCategory(panel,'Azerim - Compass'); Settings.RegisterAddOnCategory(category)
     elseif type(InterfaceOptions_AddCategory)=='function' then InterfaceOptions_AddCategory(panel) end
@@ -1159,7 +1162,7 @@ local function slash(msg)
             printAC('Herbs='..tostring(DB.herbs)..' | Ore='..tostring(DB.ores)..' | Matched only='..tostring(DB.resourceConfirmed)..' | Range='..DB.resourceRange)
         else printAC('Resource module unavailable') end
     elseif cmd=='debug' then
-        printAC('v1.2.0 | HUD: '..tostring(ready)..' | Menu: '..tostring(menu and type(menu.ToggleMenu)=='function' or false)..' | Settings: '..tostring(refreshSettings~=nil)..' | Last facing: '..lastFacing)
+        printAC('v1.2.1 | HUD: '..tostring(ready)..' | Menu: '..tostring(menu and type(menu.ToggleMenu)=='function' or false)..' | Settings: '..tostring(refreshSettings~=nil)..' | Last facing: '..lastFacing)
         guarded('Native icon lookup',refreshNative); guarded('Map position',refreshMap); guarded('Map pins',rebuild); printAC(providerStatus); printAC('Style: '..tostring(getStyle())..' | Center snap: '..tostring(DB.snapCenter)..' | Text size: '..tostring(DB.textScale)..' | Glow: '..tostring(DB.glowStrength))
         for _,stage in ipairs(issueOrder) do printAC(stage..': '..issues[stage]) end
         if #issueOrder==0 then printAC('No caught errors.') end
@@ -1221,26 +1224,28 @@ local function onUpdate(_,elapsed)
         guarded('Destination arrival',updateArrival,dt)
         guarded('Quest area glow',drawBlob,dt)
         if drawn and half then guarded('Marker draw',renderMarkers,half,radius,dt) end
+        if typography.HasBackdrops() then guarded('Text backdrops',typography.SyncBackdrops) end
     end
 end
 local events={'PLAYER_INSIDE_QUEST_BLOB_STATE_CHANGED','PLAYER_ENTERING_WORLD','MINIMAP_UPDATE_TRACKING','ZONE_CHANGED','ZONE_CHANGED_INDOORS','ZONE_CHANGED_NEW_AREA','QUEST_LOG_UPDATE','QUEST_WATCH_LIST_CHANGED','QUEST_POI_UPDATE','SUPER_TRACKING_CHANGED','USER_WAYPOINT_UPDATED','AREA_POIS_UPDATED','TAXIMAP_OPENED','TAXI_NODE_STATUS_CHANGED','GROUP_ROSTER_UPDATE','PLAYER_DEAD','PLAYER_ALIVE','PLAYER_UNGHOST','PLAYER_REGEN_DISABLED','PLAYER_REGEN_ENABLED'}
 driver:SetScript('OnEvent',function(self,event,arg,arg2)
     if event=='ADDON_LOADED' then
-        if arg~=ADDON then return end
+        if arg~=ADDON then if ready then guarded('Font refresh',updateHudFonts); typography.Watch(function() guarded('SharedMedia font refresh',updateHudFonts) end) end; return end
         AzerothCompassDB=type(AzerothCompassDB)=='table' and AzerothCompassDB or {}; DB=AzerothCompassDB
         if not appearanceNames[DB.style] then DB.style = DB.minimal and 'minimal' or 'classic' end
         if DB.poi==false then for _,c in ipairs(landmarkKinds) do if DB[c[1]]==nil then DB[c[1]]=false end end end
         for k,v in pairs(defaults) do if type(DB[k])~=type(v) then DB[k]=v end end
         if not densityNames[DB.markerDensity] then DB.markerDensity=defaults.markerDensity end
-        DB.minimal = (DB.style=='minimal'); validateColors(false)
+        DB.minimal = (DB.style=='minimal'); validateColors(false); typography.Validate(DB,false)
         for _,b in ipairs({{'width',320,900},{'scale',.6,1.5},{'opacity',0,1},{'fov',90,240},{'range',100,10000},{'serviceRange',50,1500},{'iconSize',.5,2},{'iconEnlarge',0,1},{'textScale',.8,1.5},{'glowStrength',.25,1.5},{'resourceRange',25,300},{'distanceScaleMin',.25,1},{'distanceScaleMax',1,2}}) do local k=b[1]; DB[k]=num(DB[k]) and clamp(DB[k],b[2],b[3]) or defaults[k] end
         if not num(DB.x) then DB.x=0 end; if not num(DB.y) then DB.y=-60 end
         SLASH_AZEROTHCOMPASS1='/ac'; SLASH_AZEROTHCOMPASS2='/azerothcompass'; SlashCmdList.AZEROTHCOMPASS=slash
-        self:UnregisterEvent('ADDON_LOADED'); for _,e in ipairs(events) do pcall(self.RegisterEvent,self,e) end
+        for _,e in ipairs(events) do pcall(self.RegisterEvent,self,e) end
         guarded('Native icon lookup',refreshNative)
         ready=guarded('HUD setup',makeFrame)
         if ready then
             guarded('HUD layout',apply)
+            typography.Watch(function() guarded('SharedMedia font refresh',updateHudFonts) end)
             guarded('Initial direction draw',render,0)
             self:SetScript('OnUpdate',onUpdate)
         end
@@ -1270,6 +1275,7 @@ driver:SetScript('OnEvent',function(self,event,arg,arg2)
     else
         dirty=true
         if event=='MINIMAP_UPDATE_TRACKING' or event=='PLAYER_ENTERING_WORLD' then guarded('Native icon lookup',refreshNative) end
+        if ready and event=='PLAYER_ENTERING_WORLD' then guarded('Font refresh',updateHudFonts) end
         if ready and (event=='SUPER_TRACKING_CHANGED' or event=='PLAYER_ENTERING_WORLD' or event=='ZONE_CHANGED_NEW_AREA') then
             if event~='SUPER_TRACKING_CHANGED' then blobQuest=nil; blobSource='waiting for blob state'; setBlobInside(false) end
             guarded('Quest blob state',refreshBlob)

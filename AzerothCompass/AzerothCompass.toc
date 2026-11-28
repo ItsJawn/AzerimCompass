@@ -1,11 +1,12 @@
 ## Interface: 16001
 ## Title: Azerim - Compass
 ## Notes: A Skyrim-inspired directional navigation HUD for World of Warcraft: Forever.
-## Version: 1.2.0
+## Version: 1.2.1
 ## IconTexture: Interface\AddOns\AzerothCompass\Media\icon
-## OptionalDeps: QuestieDB
+## OptionalDeps: QuestieDB, LibSharedMedia-3.0, SharedMedia
 ## SavedVariables: AzerothCompassDB, AzerothCompassCollectionDB
 Resources.lua
+Typography.lua
 Core.lua
 Collection\Core.lua
 Collection\UI.lua

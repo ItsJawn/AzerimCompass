@@ -1,4 +1,4 @@
-AZERIM - COMPASS — 1.2.0
+AZERIM - COMPASS — 1.2.1
 World of Warcraft: Forever (Interface 16001)
 
 A Skyrim-inspired compass HUD with eleven customizable appearances, quest
@@ -398,3 +398,16 @@ https://www.reddit.com/r/falloutnewvegas/comments/nern9r/
 https://www.nexusmods.com/fallout4/mods/52549
 https://www.nexusmods.com/fallout4/mods/110462
 https://blog.playstation.com/2022/02/10/accessibility-features-in-horizon-forbidden-west/
+
+1.2.1 — TYPOGRAPHY
+Open /ac, click Typography next to Appearance, or scroll to Typography.
+Choose a text element, then pick a font. Theme default follows the active appearance.
+Font picker lists native fonts and fonts registered by enabled addons through
+LibSharedMedia-3.0, if installed. No library is required. Private fonts can be
+selected by entering their actual .ttf/.otf path under Fonts or Interface/AddOns.
+Missing fonts fall back to the theme without deleting the saved selection.
+Size is relative to the theme base size and global Text size. Outline controls
+visual weight (not synthetic bold); select a bold font variant for true bold.
+Shadow and background opacity are optional per element. Reset a slider or the
+selected text style; Copy style to all text applies the selected values globally.
+Existing text colors and theme presets remain unchanged until customized.
